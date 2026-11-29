@@ -1127,6 +1127,13 @@ function cotExport_(ses, q) {
 var EV_TIPOS = ['VISITA', 'TRABAJO', 'OTRO'], EV_ESTADOS = ['PROGRAMADO', 'CONFIRMADO', 'REALIZADO', 'CANCELADO'];
 function leerAgenda_() { return JSON.parse(archivoSistema_('_agenda.json', '{"eventos":[]}').getBlob().getDataAsString('UTF-8') || '{"eventos":[]}'); }
 function guardarAgenda_(A) { archivoSistema_('_agenda.json', '{"eventos":[]}').setContent(JSON.stringify(A)); }
+function coordOk_(x, max) { var n = Number(x); return x !== null && x !== '' && x !== undefined && isFinite(n) && Math.abs(n) <= max ? Math.round(n * 1e6) / 1e6 : null; }
+function urlsLlegar_(ev) {
+  var tiene = ev.lat != null && ev.lng != null;
+  if (!tiene && !ev.mapa) return null;
+  return { google: tiene ? 'https://www.google.com/maps/dir/?api=1&destination=' + ev.lat + ',' + ev.lng : ev.mapa,
+    waze: tiene ? 'https://waze.com/ul?ll=' + ev.lat + ',' + ev.lng + '&navigate=yes' : 'https://waze.com/ul?q=' + encodeURIComponent(ev.lugar || '') + '&navigate=yes' };
+}
 function fechaOk_(s) { s = String(s || ''); return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : ''; }
 function horaOk_(s) { s = String(s || ''); return /^\d{2}:\d{2}$/.test(s) ? s : ''; }
 function agendaGuardar_(ses, q) {
@@ -1141,6 +1148,7 @@ function agendaGuardar_(ses, q) {
     titulo: txt_(v.titulo, 160), cliente: txt_(v.cliente, 160), cotId: /^COT-\d{4}-\d{3,4}$/.test(String(v.cotId || '')) ? v.cotId : '',
     lugar: txt_(v.lugar, 240), inicio: ini, fin: fin, hora: horaOk_(v.hora), horaFin: horaOk_(v.horaFin),
     responsables: txt_(v.responsables, 240), contacto: txt_(v.contacto, 120), telefono: txt_(v.telefono, 40), notas: txt_(v.notas, 3000),
+    lat: coordOk_(v.lat, 90), lng: coordOk_(v.lng, 180), mapa: /^https:\/\/[^\s"'<>]+$/.test(String(v.mapa || '')) ? String(v.mapa).slice(0, 500) : '',
     lista: (Array.isArray(v.lista) ? v.lista : []).slice(0, 30).map(function (x) { return { t: txt_(x && x.t, 200), ok: !!(x && x.ok) }; }).filter(function (x) { return x.t; })
   };
   if (!ev.titulo) throw Falla_('Escriba un título para el evento.');
@@ -1217,6 +1225,8 @@ function calDescripcion_(ev) {
   if (ev.cotId) L.push('Cotización: ' + ev.cotId);
   if (ev.contacto || ev.telefono) L.push('Contacto: ' + [ev.contacto, ev.telefono].filter(String).join(' · '));
   if (ev.responsables) L.push('Responsables: ' + ev.responsables);
+  var ir = urlsLlegar_(ev);
+  if (ir) L.push('', 'Cómo llegar', 'Google Maps: ' + ir.google, 'Waze: ' + ir.waze);
   if (ev.notas) L.push('', ev.notas);
   if (ev.lista && ev.lista.length) { L.push('', 'Lista de verificación:'); ev.lista.forEach(function (x) { L.push((x.ok ? '☑ ' : '☐ ') + x.t); }); }
   L.push('', 'Agenda: https://hydro-rov.com/analisis/#agenda');
@@ -1233,6 +1243,7 @@ function calDestino_() {
   if (!c) { try { c = CalendarApp.subscribeToCalendar(CAL_DESTINO, { hidden: false, selected: true }); } catch (x) { c = null; } }
   return c;
 }
+function lugarCal_(ev) { return ev.lat != null && ev.lng != null ? (ev.lugar ? ev.lugar + ' (' + ev.lat + ', ' + ev.lng + ')' : ev.lat + ', ' + ev.lng) : (ev.lugar || ''); }
 function calPorId_(id) { try { return id ? CalendarApp.getCalendarById(id) : null; } catch (x) { return null; } }
 function eventoEn_(cal, id) { try { return cal && id ? cal.getEventById(id) : null; } catch (x) { return null; } }
 function calSync_(ev) {
@@ -1254,8 +1265,8 @@ function calSync_(ev) {
         var en = (e && previoCal.getId() === dest.getId()) ? e : null;
         if (en && en.isAllDayEvent() === conHora) { en.deleteEvent(); en = null; }
         if (en) { if (conHora) en.setTime(ini, fin); else en.setAllDayDates(ini, fin); }
-        else en = conHora ? dest.createEvent(titulo, ini, fin, { description: desc, location: ev.lugar || '' }) : dest.createAllDayEvent(titulo, ini, fin, { description: desc, location: ev.lugar || '' });
-        en.setTitle(titulo); en.setDescription(desc); en.setLocation(ev.lugar || '');
+        else en = conHora ? dest.createEvent(titulo, ini, fin, { description: desc, location: lugarCal_(ev) }) : dest.createAllDayEvent(titulo, ini, fin, { description: desc, location: lugarCal_(ev) });
+        en.setTitle(titulo); en.setDescription(desc); en.setLocation(lugarCal_(ev));
         try { en.setColor(ev.tipo === 'VISITA' ? CalendarApp.EventColor.PALE_BLUE : ev.tipo === 'TRABAJO' ? CalendarApp.EventColor.ORANGE : CalendarApp.EventColor.GRAY); } catch (x) { /* color opcional */ }
         try { en.removeAllReminders(); en.addPopupReminder(ev.tipo === 'TRABAJO' ? 18 * 60 : 120); en.addPopupReminder(30); } catch (x) { /* recordatorios opcionales */ }
         if (e && en.getId() !== e.getId()) { try { e.deleteEvent(); } catch (x) { /* ya no estaba */ } }   // venía del calendario propio: se quita la copia con invitación
@@ -1266,10 +1277,10 @@ function calSync_(ev) {
     /* 2) respaldo: calendario propio con hydrorov.co como invitado */
     if (e && previoCal.getId() !== propio.getId()) e = null;
     if (e && e.isAllDayEvent() === conHora) { e.deleteEvent(); e = null; }
-    var op = { description: desc, location: ev.lugar || '', guests: CAL_INVITADOS.join(','), sendInvites: false };
+    var op = { description: desc, location: lugarCal_(ev), guests: CAL_INVITADOS.join(','), sendInvites: false };
     if (e) { if (conHora) e.setTime(ini, fin); else e.setAllDayDates(ini, fin); }
     else e = conHora ? propio.createEvent(titulo, ini, fin, op) : propio.createAllDayEvent(titulo, ini, fin, op);
-    e.setTitle(titulo); e.setDescription(desc); e.setLocation(ev.lugar || '');
+    e.setTitle(titulo); e.setDescription(desc); e.setLocation(lugarCal_(ev));
     CAL_INVITADOS.forEach(function (g) { if (!e.getGuestByEmail(g)) e.addGuest(g); });
     try { e.setColor(ev.tipo === 'VISITA' ? CalendarApp.EventColor.PALE_BLUE : ev.tipo === 'TRABAJO' ? CalendarApp.EventColor.ORANGE : CalendarApp.EventColor.GRAY); } catch (x) { /* color opcional */ }
     ev.gcal = e.getId(); ev.gcalCal = propio.getId();

@@ -1399,7 +1399,7 @@ function anotar(o, alCerrar) {
 /* ============================================================ guardado automático */
 function setSync(c, t) { const s = $('#sync'); s.className = c; $('#sync-t').textContent = t; }
 /* utilidades compartidas con los módulos Cotizaciones y Agenda (cotizar.js, agenda.js) */
-HR.ui = { $, $$, ico, uid, sleep, pn, hoy, hace, abrirModal, cerrarModal, confirmar, setSync, ver,
+HR.ui = { $, $$, ico, uid, sleep, pn, hoy, hace, abrirModal, cerrarModal, confirmar, setSync, ver, cargarLeaflet, capaOSM, pinHR: (g) => pinHR(g, true),
   esCreador: () => esCreador(), esLector: () => esLector(),
   crearInforme: async (general) => {
     const r = await apiOk('crear', { informe: { estado: 'BORRADOR', general: Object.assign({ tipo: 'CCTV con equipo robotizado', departamento: 'Quindío', equipo: C.EQUIPO_DEFECTO, fechaInspeccion: hoy(), fechaInforme: hoy() }, general),

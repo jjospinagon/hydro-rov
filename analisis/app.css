@@ -775,3 +775,16 @@ body.light .est.e-CONFIRMADO{color:#047857}body.light .est.e-REALIZADO{color:#0e
 .campo>span{flex-wrap:wrap}.restaurar{flex:none;white-space:nowrap}
 #hdr .marca .w{white-space:nowrap}
 @media (max-width:400px){#hdr{gap:6px}#hdr .hb{min-width:34px;height:34px;padding:0 7px}#hdr .marca .w{font-size:16px}#hdr .marca small{display:none}#hdr .ctx{display:none}}
+
+/* 1.9.1 · ubicación del evento (Google Maps y Waze) */
+.ev-ubic .lb{display:block;font-size:12.5px;color:var(--mut);margin-bottom:6px}
+.ev-ub-f{display:flex;gap:8px}.ev-ub-f input{flex:1;min-width:0;height:38px;border-radius:8px;border:1px solid var(--line2);background:var(--in);padding:0 10px;outline:none}
+.ev-ub-f input:focus{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-t)}
+.ev-ubic .ub-res{margin-top:8px}
+.ev-mapa{height:230px;border-radius:12px;overflow:hidden;border:1px solid var(--line);margin-top:8px;position:relative;z-index:0;isolation:isolate;background:var(--card2)}
+.ev-ir{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.ev-ir .btn{text-decoration:none}
+.ev-ll{font-size:12px;color:var(--mut);margin-right:auto}
+.ag-ir{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}.ag-ir .btn{text-decoration:none}
+@media (max-width:640px){.ev-mapa{height:200px}.ev-ll{width:100%}.ev-ub-f .btn .tx{display:none}}
+@media (max-height:560px) and (orientation:landscape){.ev-mapa{height:170px}}
+.ev-ir a.btn,.ag-ir a.btn,.ev-ext a.btn{color:var(--tx)}.ev-ir a.btn:hover,.ag-ir a.btn:hover,.ev-ext a.btn:hover{color:var(--acc)}

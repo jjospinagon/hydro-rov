@@ -130,6 +130,7 @@ function tarjeta(v) {
     <h3>${esc(v.titulo)}</h3>
     <div class="ag-m">${ico('cal', 'i mini')}${esc(v.inicio === v.fin ? fLarga(v.inicio) : fLarga(v.inicio) + ' → ' + fLarga(v.fin))}${v.hora ? ' · ' + esc(v.hora) + (v.horaFin ? '–' + esc(v.horaFin) : '') : ''}</div>
     ${v.lugar ? `<div class="ag-m">${ico('gps', 'i mini')}${esc(v.lugar)}</div>` : ''}
+    ${v.lat != null || v.mapa || v.lugar ? `<div class="ag-ir"><a class="btn xs" target="_blank" rel="noopener" href="${esc(urlGoogle(v))}">${ico('ir')}Maps</a><a class="btn xs" target="_blank" rel="noopener" href="${esc(urlWaze(v))}">${ico('ir')}Waze</a>${v.lat != null || v.mapa ? `<button type="button" class="btn xs fant" data-copiar-ub="${esc(v.id)}">${ico('copiar')}Copiar</button>` : ''}</div>` : ''}
     ${v.contacto || v.telefono ? `<div class="ag-m">${ico('user', 'i mini')}${esc([v.contacto, v.telefono].filter(Boolean).join(' · '))}</div>` : ''}
     <div class="ag-p">${(v.lista || []).length ? `<span class="prog" title="Lista de verificación"><i style="width:${Math.round((hechos / v.lista.length) * 100)}%"></i></span><small>${hechos}/${v.lista.length}</small>` : ''}
       ${cr.length ? `<span class="cruce" title="${esc(cr.map((x) => x.titulo).join(' · '))}">Cruce con ${cr.length} evento${cr.length === 1 ? '' : 's'}</span>` : ''}${v.gcal ? `<span class="gc" title="Copiado al calendario de Google">${ico('cal', 'i mini')}Google</span>` : ''}</div></article>`;
@@ -159,6 +160,8 @@ document.addEventListener('click', (e) => {
     if (a === 'anteriores') { A.anteriores = !A.anteriores; pintar(); return; }
     if (a === 'nuevo') { e.stopPropagation(); nuevoEvento({ tipo: b.dataset.tipo, inicio: b.dataset.fecha }); return; }
   }
+  const cu = e.target.closest('[data-copiar-ub]');
+  if (cu) { const v = A.eventos.find((x) => x.id === cu.dataset.copiarUb); if (v) copiar(textoUbicacion(v)); return; }
   const ev = e.target.closest('[data-ev]');
   if (ev && !e.target.closest('a')) { const v = A.eventos.find((x) => x.id === ev.dataset.ev); if (v) editar(v); return; }
   const dia = e.target.closest('[data-dia]');
@@ -190,6 +193,12 @@ function editar(v0) {
         <label class="campo w2"><span>Cotización ligada (opcional)</span><select data-e="cotId"><option value="">— ninguna —</option>${cots.map((c) => `<option value="${esc(c.id)}"${c.id === v.cotId ? ' selected' : ''}>${esc(c.id + ' · ' + (c.cliente || ''))}</option>`).join('')}</select></label>
         <label class="campo w2"><span>Cliente</span><input data-e="cliente" value="${esc(v.cliente)}"></label>
         <label class="campo w4"><span>Lugar o dirección</span><input data-e="lugar" value="${esc(v.lugar)}" placeholder="Ej.: Conjunto Residencial La Aurora, Armenia"></label>
+        <div class="campo w4 ev-ubic"><span class="lb">Ubicación para llegar (Google Maps y Waze)</span>
+          <div class="ev-ub-f"><input id="ev-ub-q" placeholder="Pegue un enlace de Google Maps, coordenadas o busque una dirección" autocomplete="off" aria-label="Enlace, coordenadas o dirección">
+            <button type="button" class="btn sm" data-x="ub-buscar">${ico('buscar')}<span class="tx">Buscar</span></button><button type="button" class="btn sm" data-x="ub-gps" title="Usar la ubicación de este celular">${ico('gps')}<span class="tx">Aquí</span></button></div>
+          <div class="ub-res" id="ev-ub-res"></div>
+          <div class="ev-mapa" id="ev-mapa"></div>
+          <div class="ev-ir" id="ev-ir"></div></div>
         <label class="campo"><span>Fecha${v.tipo === 'TRABAJO' ? ' de inicio' : ''}</span><input type="date" data-e="inicio" value="${esc(v.inicio)}"></label>
         <label class="campo ${v.tipo === 'TRABAJO' ? '' : 'hide'}" id="ev-finw"><span>Fecha final</span><input type="date" data-e="fin" value="${esc(v.fin)}"></label>
         <label class="campo"><span>Hora</span><input type="time" data-e="hora" value="${esc(v.hora)}"></label>
@@ -240,6 +249,17 @@ function editar(v0) {
     if (a === 'add') { const i = $('#ev-nuevo', d); if (i.value.trim()) { v.lista.push({ t: i.value.trim(), ok: false }); i.value = ''; $('#ev-items', d).innerHTML = listaHTML(v); i.focus(); } return; }
     if (a === 'quitar') { v.lista.splice(Number(b.dataset.i), 1); $('#ev-items', d).innerHTML = listaHTML(v); return; }
     if (a === 'ics') { descargarIcs(v); return; }
+    if (a === 'ub-buscar') { leer(); return ubBuscar(); }
+    if (a === 'ub-gps') {
+      if (!navigator.geolocation) { HR.toast('Este equipo no ofrece ubicación.', 'err'); return; }
+      b.disabled = true;
+      navigator.geolocation.getCurrentPosition((p) => { b.disabled = false; ubPoner(p.coords.latitude, p.coords.longitude, true); HR.toast('Ubicación tomada (±' + Math.round(p.coords.accuracy) + ' m).', 'ok'); },
+        (er) => { b.disabled = false; HR.toast('No se obtuvo la ubicación: ' + esc(er.message), 'err'); }, { enableHighAccuracy: true, timeout: 20000 });
+      return;
+    }
+    if (a === 'ub-quitar') { v.lat = null; v.lng = null; v.mapa = ''; if (pin) { pin.remove(); pin = null; } pintarIr(); return; }
+    if (a === 'ub-copiar') { copiar(textoUbicacion(v)); return; }
+    if (a === 'ub-res') { const [la, lo] = b.dataset.ll.split(',').map(Number); $('#ev-ub-res', d).innerHTML = ''; ubPoner(la, lo, true); return; }
     if (a === 'borrar') {
       cerrarModal();
       if (!(await confirmar('Eliminar evento', `Se elimina «${esc(v.titulo)}» de la agenda y del calendario de Google. Si solo se aplazó o se canceló, mejor cambie su estado.`, 'Eliminar', true))) return editar(v0);
@@ -265,7 +285,61 @@ function editar(v0) {
     }
   });
   $('#ev-nuevo', d).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); d.querySelector('[data-x="add"]').click(); } });
+  /* ---- ubicación: mapa, enlace pegado, búsqueda y GPS */
+  let mapa = null, pin = null;
+  const pintarIr = () => {
+    const tiene = v.lat != null || v.mapa || v.lugar;
+    $('#ev-ir', d).innerHTML = (v.lat != null || v.mapa) ? `<span class="ev-ll mono">${v.lat != null ? esc(fmtLL(v.lat, v.lng)) : 'Enlace de Google Maps'}</span>
+      <a class="btn sm" target="_blank" rel="noopener" href="${esc(urlGoogle(v))}">${ico('ir')}Google Maps</a><a class="btn sm" target="_blank" rel="noopener" href="${esc(urlWaze(v))}">${ico('ir')}Waze</a>
+      <button type="button" class="btn sm" data-x="ub-copiar">${ico('copiar')}Copiar ubicación</button>${lector ? '' : `<button type="button" class="btn sm fant" data-x="ub-quitar">${ico('x')}Quitar</button>`}`
+      : `<span class="ayuda-c" style="margin:0">${tiene ? 'Sin punto exacto: Maps y Waze buscarán por la dirección escrita. ' : ''}Toque el mapa para marcar el sitio.</span>`;
+  };
+  const ubPoner = (la, lo, mover) => {
+    v.lat = Math.round(la * 1e6) / 1e6; v.lng = Math.round(lo * 1e6) / 1e6;
+    if (mapa) { if (!pin) { pin = L.marker([v.lat, v.lng], { icon: U.pinHR(0), draggable: !lector }).addTo(mapa); pin.on('dragend', () => { const p = pin.getLatLng(); ubPoner(p.lat, p.lng, false); }); } else pin.setLatLng([v.lat, v.lng]); if (mover) mapa.setView([v.lat, v.lng], 17); }
+    pintarIr();
+  };
+  const ubBuscar = async () => {
+    const q = $('#ev-ub-q', d).value.trim(), box = $('#ev-ub-res', d); if (!q) return;
+    const ll = coordsDe(q);
+    if (ll) { box.innerHTML = ''; if (/^https:\/\//i.test(q)) v.mapa = q.slice(0, 500); ubPoner(ll[0], ll[1], true); $('#ev-ub-q', d).value = ''; return; }
+    if (/^https:\/\//i.test(q)) {   // enlace corto (maps.app.goo.gl): se guarda tal cual para Google Maps; Waze usará la dirección
+      v.mapa = q.slice(0, 500); box.innerHTML = '<span class="ayuda-c">Enlace guardado. Para que Waze lo abra exacto, toque también el sitio en el mapa.</span>'; $('#ev-ub-q', d).value = ''; pintarIr(); return;
+    }
+    box.innerHTML = '<span class="ayuda-c">Buscando…</span>';
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=co&accept-language=es&q=' + encodeURIComponent(q), { headers: { Accept: 'application/json' } }).then((x) => x.json());
+      box.innerHTML = r.length ? r.map((x) => `<button type="button" class="ub-it" data-x="ub-res" data-ll="${esc(x.lat + ',' + x.lon)}">${ico('gps')}<span>${esc(x.display_name)}</span></button>`).join('') : '<span class="ayuda-c">Sin resultados. Pruebe con barrio y municipio, o toque el sitio en el mapa.</span>';
+    } catch (e) { box.innerHTML = '<span class="ayuda-c">No se pudo buscar ahora. Toque el sitio en el mapa o pegue el enlace de Google Maps.</span>'; }
+  };
+  $('#ev-ub-q', d).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ubBuscar(); } });
+  $('#ev-ub-q', d).addEventListener('paste', () => setTimeout(() => { if (coordsDe($('#ev-ub-q', d).value) || /^https:\/\//i.test($('#ev-ub-q', d).value.trim())) ubBuscar(); }, 30));
+  pintarIr();
+  U.cargarLeaflet().then(() => {
+    const box = $('#ev-mapa', d); if (!box || !document.body.contains(box)) return;
+    mapa = L.map(box, { zoomControl: true }).setView(v.lat != null ? [v.lat, v.lng] : [4.53, -75.68], v.lat != null ? 16 : 11);
+    U.capaOSM(mapa);
+    if (v.lat != null) ubPoner(v.lat, v.lng, false);
+    if (!lector) mapa.on('click', (e) => ubPoner(e.latlng.lat, e.latlng.lng, false));
+    setTimeout(() => mapa.invalidateSize(), 120);
+  }).catch(() => { const box = $('#ev-mapa', d); if (box) box.innerHTML = '<span class="ayuda-c" style="padding:12px;display:block">No se pudo cargar el mapa.</span>'; });
   revisar();
+}
+/* ---- enlaces para llegar */
+const fmtLL = (la, lo) => `${la.toFixed(6)}, ${lo.toFixed(6)}`;
+function coordsDe(t) {
+  t = String(t || '');
+  const pats = [/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/, /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/, /[?&](?:q|ll|query|destination|daddr|center)=(-?\d{1,2}\.\d+)(?:,|%2C)\s*(-?\d{1,3}\.\d+)/i,
+    /^\s*(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)\s*$/, /^\s*(-?\d{1,2},\d+)\s*[; ]\s*(-?\d{1,3},\d+)\s*$/];
+  for (const p of pats) { const m = p.exec(t); if (m) { const la = Number(m[1].replace(',', '.')), lo = Number(m[2].replace(',', '.')); if (Math.abs(la) <= 90 && Math.abs(lo) <= 180) return [la, lo]; } }
+  return null;
+}
+const urlGoogle = (v) => (v.lat != null ? `https://www.google.com/maps/dir/?api=1&destination=${v.lat},${v.lng}` : v.mapa ? v.mapa : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(v.lugar || '')}`);
+const urlWaze = (v) => (v.lat != null ? `https://waze.com/ul?ll=${v.lat},${v.lng}&navigate=yes` : `https://waze.com/ul?q=${encodeURIComponent(v.lugar || '')}&navigate=yes`);
+const textoUbicacion = (v) => [v.titulo, v.lugar, v.lat != null ? fmtLL(v.lat, v.lng) : '', 'Google Maps: ' + urlGoogle(v), 'Waze: ' + urlWaze(v)].filter(Boolean).join('\n');
+async function copiar(t) {
+  try { await navigator.clipboard.writeText(t); HR.toast('Ubicación copiada: péguela en el GPS o en WhatsApp.', 'ok'); }
+  catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); HR.toast('Ubicación copiada.', 'ok'); } catch (x) { HR.toast('No se pudo copiar.', 'err'); } a.remove(); }
 }
 function listaHTML(v) {
   return (v.lista || []).map((x, i) => `<label class="ev-item"><input type="checkbox" data-ok="${i}" ${x.ok ? 'checked' : ''}><span>${esc(x.t)}</span><button type="button" class="btn xs fant" data-x="quitar" data-i="${i}" aria-label="Quitar">${ico('x')}</button></label>`).join('')
@@ -277,7 +351,7 @@ const compacto = (s) => s.replace(/-/g, '');
 const horaMas = (h, min) => { const [a, b] = h.split(':').map(Number), t = a * 60 + b + min; return String(Math.floor(t / 60) % 24).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); };
 function detalle(v) {
   return [TIPOS[v.tipo] + ' · ' + ESTADOS[v.estado], v.cliente && 'Cliente: ' + v.cliente, v.cotId && 'Cotización: ' + v.cotId, v.contacto && 'Contacto: ' + v.contacto + (v.telefono ? ' · ' + v.telefono : ''),
-    v.responsables && 'Responsables: ' + v.responsables, v.notas, (v.lista || []).length && 'Lista:\n' + v.lista.map((x) => (x.ok ? '☑ ' : '☐ ') + x.t).join('\n')].filter(Boolean).join('\n');
+    v.responsables && 'Responsables: ' + v.responsables, (v.lat != null || v.mapa) && 'Google Maps: ' + urlGoogle(v) + '\nWaze: ' + urlWaze(v), v.notas, (v.lista || []).length && 'Lista:\n' + v.lista.map((x) => (x.ok ? '☑ ' : '☐ ') + x.t).join('\n')].filter(Boolean).join('\n');
 }
 function rango(v) {
   if (v.inicio === v.fin && v.hora) { const hf = v.horaFin || horaMas(v.hora, v.tipo === 'VISITA' ? 120 : 480); return [compacto(v.inicio) + 'T' + v.hora.replace(':', '') + '00', compacto(v.inicio) + 'T' + hf.replace(':', '') + '00']; }
