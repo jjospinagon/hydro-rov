@@ -257,7 +257,10 @@ function editar(v0) {
         const i = A.eventos.findIndex((x) => x.id === r.evento.id); if (i >= 0) A.eventos[i] = r.evento; else A.eventos.push(r.evento);
         cerrarModal(); A.dia = r.evento.inicio; A.mes = r.evento.inicio.slice(0, 7); pintar();
         const cr = cruces(r.evento);
-        HR.toast(`${nuevo ? 'Agendado' : 'Guardado'}${r.calendario === 'ok' ? ' y copiado al calendario de Google' : ''}.${r.avisados ? ` Se avisó a ${r.avisados} persona${r.avisados === 1 ? '' : 's'}.` : ''}${cr.length ? ' <b>Revise el cruce con otros eventos.</b>' : ''}${r.calendario && r.calendario !== 'ok' ? '<br><small>Calendario de Google: ' + esc(r.calendario) + '</small>' : ''}`, cr.length || (r.calendario && r.calendario !== 'ok') ? 'err' : 'ok', 7000);
+        const calTxt = r.calendario === 'ok' ? ' y puesto en el calendario de HYDRO-ROV' : '';
+        const calNota = r.calendario === 'invitacion' ? '<br><small>Llegó como invitación al calendario de hydrorov.co: falta que esa cuenta comparta su calendario para que se agende directo.</small>'
+          : r.calendario && r.calendario !== 'ok' ? '<br><small>Calendario de Google: ' + esc(r.calendario) + '</small>' : '';
+        HR.toast(`${nuevo ? 'Agendado' : 'Guardado'}${calTxt}.${r.avisados ? ` Se avisó a ${r.avisados} persona${r.avisados === 1 ? '' : 's'}.` : ''}${cr.length ? ' <b>Revise el cruce con otros eventos.</b>' : ''}${calNota}`, cr.length || (r.calendario && r.calendario !== 'ok') ? 'err' : 'ok', 8000);
       } catch (err) { HR.toast(esc(err.message), 'err'); b.disabled = false; b.textContent = nuevo ? 'Agendar' : 'Guardar'; }
     }
   });

@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.9.0 (2026-11-25)';
+var VERSION = '1.9.1 (2026-11-29)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -1222,32 +1222,72 @@ function calDescripcion_(ev) {
   L.push('', 'Agenda: https://hydro-rov.com/analisis/#agenda');
   return L.join('\n');
 }
+/* Destino preferido (1.9.1): el calendario PRINCIPAL de hydrorov.co@gmail.com, escrito directamente, sin invitación que
+   aceptar, para que el evento salga en cualquier equipo que tenga ese calendario (iPhone incluido). Requiere que esa
+   cuenta comparta su calendario con la cuenta propietaria del script con el permiso «Hacer cambios en los eventos».
+   Mientras no lo comparta, se usa el calendario propio «HYDRO-ROV · Agenda» con hydrorov.co como invitado. */
+var CAL_DESTINO = 'hydrorov.co@gmail.com';
+function calDestino_() {
+  var c = null;
+  try { c = CalendarApp.getCalendarById(CAL_DESTINO); } catch (x) { c = null; }
+  if (!c) { try { c = CalendarApp.subscribeToCalendar(CAL_DESTINO, { hidden: false, selected: true }); } catch (x) { c = null; } }
+  return c;
+}
+function calPorId_(id) { try { return id ? CalendarApp.getCalendarById(id) : null; } catch (x) { return null; } }
+function eventoEn_(cal, id) { try { return cal && id ? cal.getEventById(id) : null; } catch (x) { return null; } }
 function calSync_(ev) {
   try {
-    var cal = calendario_(), e = null;
-    if (ev.gcal) { try { e = cal.getEventById(ev.gcal); } catch (x) { e = null; } }
-    if (ev.estado === 'CANCELADO') { if (e) e.deleteEvent(); ev.gcal = ''; return 'ok'; }
+    var propio = calendario_(), dest = calDestino_();
+    var previoCal = calPorId_(ev.gcalCal) || propio, e = eventoEn_(previoCal, ev.gcal);
+    if (ev.estado === 'CANCELADO') { if (e) e.deleteEvent(); ev.gcal = ''; ev.gcalCal = ''; return 'ok'; }
     var titulo = (ev.estado === 'REALIZADO' ? '✓ ' : ev.estado === 'PROGRAMADO' ? '(por confirmar) ' : '') + ev.titulo;
     var conHora = ev.inicio === ev.fin && !!ev.hora;
-    if (e && e.isAllDayEvent() === conHora) { e.deleteEvent(); e = null; }   // cambió de «todo el día» a «con hora» o al revés
-    var op = { description: calDescripcion_(ev), location: ev.lugar || '', guests: CAL_INVITADOS.join(','), sendInvites: false };
+    var ini, fin;
     if (conHora) {
-      var ini = fechaHora_(ev.inicio, ev.hora), fin = ev.horaFin ? fechaHora_(ev.inicio, ev.horaFin) : new Date(ini.getTime() + (ev.tipo === 'VISITA' ? 2 : 8) * 3600000);
+      ini = fechaHora_(ev.inicio, ev.hora); fin = ev.horaFin ? fechaHora_(ev.inicio, ev.horaFin) : new Date(ini.getTime() + (ev.tipo === 'VISITA' ? 2 : 8) * 3600000);
       if (fin <= ini) fin = new Date(ini.getTime() + 3600000);
-      if (e) e.setTime(ini, fin); else e = cal.createEvent(titulo, ini, fin, op);
-    } else {
-      var d1 = fechaHora_(ev.inicio, '00:00'), d2 = fechaHora_(ev.fin, '00:00'); d2 = new Date(d2.getTime() + 86400000);
-      if (e) e.setAllDayDates(d1, d2); else e = cal.createAllDayEvent(titulo, d1, d2, op);
+    } else { ini = fechaHora_(ev.inicio, '00:00'); fin = new Date(fechaHora_(ev.fin, '00:00').getTime() + 86400000); }
+    var desc = calDescripcion_(ev);
+    /* 1) directo en el calendario de hydrorov.co (sin invitación) */
+    if (dest) {
+      try {
+        var en = (e && previoCal.getId() === dest.getId()) ? e : null;
+        if (en && en.isAllDayEvent() === conHora) { en.deleteEvent(); en = null; }
+        if (en) { if (conHora) en.setTime(ini, fin); else en.setAllDayDates(ini, fin); }
+        else en = conHora ? dest.createEvent(titulo, ini, fin, { description: desc, location: ev.lugar || '' }) : dest.createAllDayEvent(titulo, ini, fin, { description: desc, location: ev.lugar || '' });
+        en.setTitle(titulo); en.setDescription(desc); en.setLocation(ev.lugar || '');
+        try { en.setColor(ev.tipo === 'VISITA' ? CalendarApp.EventColor.PALE_BLUE : ev.tipo === 'TRABAJO' ? CalendarApp.EventColor.ORANGE : CalendarApp.EventColor.GRAY); } catch (x) { /* color opcional */ }
+        try { en.removeAllReminders(); en.addPopupReminder(ev.tipo === 'TRABAJO' ? 18 * 60 : 120); en.addPopupReminder(30); } catch (x) { /* recordatorios opcionales */ }
+        if (e && en.getId() !== e.getId()) { try { e.deleteEvent(); } catch (x) { /* ya no estaba */ } }   // venía del calendario propio: se quita la copia con invitación
+        ev.gcal = en.getId(); ev.gcalCal = dest.getId();
+        return 'ok';
+      } catch (err) { console.warn('calendario destino sin permiso de escritura: ' + err); }
     }
-    e.setTitle(titulo); e.setDescription(op.description); e.setLocation(op.location);
+    /* 2) respaldo: calendario propio con hydrorov.co como invitado */
+    if (e && previoCal.getId() !== propio.getId()) e = null;
+    if (e && e.isAllDayEvent() === conHora) { e.deleteEvent(); e = null; }
+    var op = { description: desc, location: ev.lugar || '', guests: CAL_INVITADOS.join(','), sendInvites: false };
+    if (e) { if (conHora) e.setTime(ini, fin); else e.setAllDayDates(ini, fin); }
+    else e = conHora ? propio.createEvent(titulo, ini, fin, op) : propio.createAllDayEvent(titulo, ini, fin, op);
+    e.setTitle(titulo); e.setDescription(desc); e.setLocation(ev.lugar || '');
     CAL_INVITADOS.forEach(function (g) { if (!e.getGuestByEmail(g)) e.addGuest(g); });
     try { e.setColor(ev.tipo === 'VISITA' ? CalendarApp.EventColor.PALE_BLUE : ev.tipo === 'TRABAJO' ? CalendarApp.EventColor.ORANGE : CalendarApp.EventColor.GRAY); } catch (x) { /* color opcional */ }
-    ev.gcal = e.getId();
-    return 'ok';
+    ev.gcal = e.getId(); ev.gcalCal = propio.getId();
+    return 'invitacion';
   } catch (err) {
     console.warn('calendario: ' + err);
     return /permis|authoriz|autoriz|scope/i.test(String(err)) ? 'falta autorizar el acceso al calendario' : String(err && err.message || err).slice(0, 140);
   }
+}
+/** Ejecutar desde el editor después de que hydrorov.co@gmail.com comparta su calendario con permiso de edición:
+    pasa los eventos vigentes al calendario de hydrorov.co (y quita las invitaciones del calendario propio). */
+function pasarAgendaAlCalendarioDeHydrorov() {
+  var dest = calDestino_();
+  if (!dest) throw new Error('Todavía no hay acceso al calendario de ' + CAL_DESTINO + '. Compártalo con permiso «Hacer cambios en los eventos».');
+  var hoy = Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd'), A = leerAgenda_(), r = {};
+  A.eventos.forEach(function (ev) { if (ev.estado !== 'CANCELADO' && ev.fin >= hoy) { var x = calSync_(ev); r[x] = (r[x] || 0) + 1; } });
+  guardarAgenda_(A);
+  console.log('Calendario destino: ' + dest.getName() + ' · resultado: ' + JSON.stringify(r));
 }
 /** Ejecutar una vez desde el editor tras publicar 1.9.0: pide el permiso del calendario y crea «HYDRO-ROV · Agenda». */
 function autorizarCalendario() {
