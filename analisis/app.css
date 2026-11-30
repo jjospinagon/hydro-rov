@@ -1091,3 +1091,10 @@ body.con-reporte{overflow:hidden}
 @media (max-height:560px) and (orientation:landscape){.in-k{grid-template-columns:repeat(4,minmax(0,1fr))}.in-k .kpi .s{display:none}.in-mapa{height:calc(100vh - 120px);min-height:240px}.in-lay{grid-template-columns:minmax(0,1fr) 240px}.in-lista{max-height:calc(100vh - 120px);min-height:240px}}
 @media (max-width:640px){#v-inicio .cab-acc a.btn{display:none}}
 #v-inicio .cab-acc a.btn{text-decoration:none;color:var(--tx)}
+
+/* ---------- volver al menú (mapa de trabajos) desde cualquier módulo */
+.b-ini{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px 0 8px;border-radius:99px;border:1px solid var(--line2);background:var(--card);color:var(--tx);text-decoration:none;font-size:13px;font-weight:500;white-space:nowrap;flex:none}
+.b-ini:hover{border-color:var(--acc);color:var(--acc)}.b-ini .i{width:16px;height:16px}.b-ini .i:nth-child(2){color:var(--acc)}
+body[data-vista="inicio"] .b-ini,body.es-conta .b-ini{display:none}
+@media (max-width:1100px){.b-ini span{display:none}.b-ini{padding:0 10px}}
+@media (max-width:400px){.b-ini .i:first-child{display:none}.b-ini{width:34px;height:34px;padding:0;justify-content:center}}

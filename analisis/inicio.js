@@ -6,6 +6,8 @@
 const HR = window.HR, U = HR.ui;
 const { $, $$, ico, hoy } = U;
 const esc = HR.esc;
+/* por ahora los trabajos son solo en Colombia: el mapa abre mostrando el país completo */
+const COLOMBIA = [[-4.25, -79.05], [12.5, -66.85]];
 const N = { capas: { insp: true, trab: true, vis: true }, eventos: [], mapa: null, grupos: null, marcas: {}, cargando: null };
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const fC = (s) => { if (!s) return ''; const [y, m, d] = s.slice(0, 10).split('-').map(Number); return d + ' ' + MESES[m - 1] + ' ' + y; };
@@ -29,7 +31,7 @@ async function inicio() {
   V.innerHTML = `<div class="cab"><div><h1 class="t">Mapa de trabajos</h1><p>Inspecciones realizadas, trabajos y visitas de la agenda de HYDRO-ROV en un solo mapa.</p></div>
       <div class="cab-acc">${lector ? '' : `<button class="btn pri" data-accion="nuevo">${ico('mas')}Nuevo informe</button>`}<a class="btn" href="#informes">${ico('doc')}Informes</a><a class="btn" href="#agenda">${ico('cal')}Agenda</a></div></div>
     <div class="in-k" id="in-k"></div>
-    <div class="in-f" id="in-f" role="group" aria-label="Qué mostrar en el mapa">${Object.keys(NOMBRE).map((k) => `<button type="button" class="chip in-c ${k}${N.capas[k] ? ' on' : ''}" data-capa="${k}" aria-pressed="${N.capas[k]}"><i></i>${NOMBRE[k]}<b id="in-n-${k}"></b></button>`).join('')}</div>
+    <div class="in-f" id="in-f" role="group" aria-label="Qué mostrar en el mapa"><button type="button" class="chip" data-encuadre="col">${ico('mapa')}Toda Colombia</button><button type="button" class="chip" data-encuadre="trab">${ico('gps')}Acercar a los trabajos</button>${Object.keys(NOMBRE).map((k) => `<button type="button" class="chip in-c ${k}${N.capas[k] ? ' on' : ''}" data-capa="${k}" aria-pressed="${N.capas[k]}"><i></i>${NOMBRE[k]}<b id="in-n-${k}"></b></button>`).join('')}</div>
     <div class="in-lay"><div class="in-mapa" id="in-mapa"><div class="vacio"><div class="spin" style="margin:0 auto"></div></div></div><aside class="in-lista" id="in-lista"></aside></div>`;
   N.mapa = null;
   await cargarDatos();
@@ -89,7 +91,8 @@ async function pintarMapa(P) {
   if (!document.body.contains(box)) return;
   if (!N.mapa || !document.body.contains(N.mapa.getContainer())) {
     box.innerHTML = '';
-    N.mapa = L.map(box, { zoomControl: true, worldCopyJump: true, minZoom: 3 }).setView([4.53, -75.68], 9);
+    N.mapa = L.map(box, { zoomControl: true, minZoom: 4, maxBounds: [[-12, -88], [20, -58]], maxBoundsViscosity: 0.8 });
+    N.mapa.fitBounds(COLOMBIA); N.encuadrado = false;
     U.capaOSM(N.mapa);
     N.grupos = { insp: L.layerGroup(), trab: L.layerGroup(), vis: L.layerGroup() };
   }
@@ -105,15 +108,18 @@ async function pintarMapa(P) {
     } else N.marcas[e.k + ':' + e.id] = L.marker([e.lat, e.lng], { icon: icono(e.k), title: e.t }).bindPopup(popup(e), { minWidth: 210 }).addTo(g);
     lim.push([e.lat, e.lng]);
   });
-  setTimeout(() => {
-    M.invalidateSize();
-    if (lim.length === 1) M.setView(lim[0], 15); else if (lim.length) M.fitBounds(lim, { padding: [40, 40], maxZoom: 16 }); else M.setView([4.53, -75.68], 9);
-  }, 60);
+  setTimeout(() => { M.invalidateSize(); if (!N.encuadrado) { M.fitBounds(COLOMBIA, { padding: [8, 8] }); N.encuadrado = true; } }, 60);
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#v-inicio')) return;
   const c = e.target.closest('[data-capa]');
   if (c) { const k = c.dataset.capa; N.capas[k] = !N.capas[k]; c.classList.toggle('on', N.capas[k]); c.setAttribute('aria-pressed', N.capas[k]); pintar(); return; }
+  const en = e.target.closest('[data-encuadre]');
+  if (en && N.mapa) {
+    if (en.dataset.encuadre === 'col') N.mapa.flyToBounds(COLOMBIA, { padding: [8, 8], duration: 0.6 });
+    else { const P = Object.values(N.marcas).map((m) => m.getLatLng()); if (!P.length) HR.toast('Aún no hay trabajos con ubicación.'); else if (P.length === 1) N.mapa.flyTo(P[0], 15, { duration: 0.6 }); else N.mapa.flyToBounds(P, { padding: [40, 40], maxZoom: 16, duration: 0.6 }); }
+    return;
+  }
   const it = e.target.closest('[data-ir]');
   if (it) {
     const m = N.marcas[it.dataset.ir];
@@ -127,4 +133,5 @@ addEventListener('resize', () => { if (N.mapa && document.body.contains(N.mapa.g
 
 window.HRMod = window.HRMod || {};
 Object.assign(window.HRMod, { inicio });
+HR.inicio = { mapa: () => N.mapa };   /* para diagnóstico y pruebas */
 })();

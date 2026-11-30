@@ -329,6 +329,7 @@ async function route() {
 function ver(v) {
   $$('#side a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === v || (v === 'editor' && a.dataset.v === 'informes') || (v === 'cotizacion' && a.dataset.v === 'cotizaciones')));
   $$('.vista').forEach((s) => s.classList.toggle('on', s.id === 'v-' + v));
+  document.body.dataset.vista = v;   // el botón «Mapa de trabajos» de la barra superior se oculta solo en el propio mapa
   const t = { inicio: 'Mapa de trabajos', informes: 'Informes de inspección', usuarios: 'Usuarios', auditoria: 'Registro de actividad', cuenta: 'Mi cuenta', cotizaciones: 'Cotizaciones', cotizacion: 'Cotización', agenda: 'Agenda de visitas y trabajos', contabilidad: 'Contabilidad' }[v];
   if (t) $('#ctx-t').textContent = t;
   window.scrollTo(0, 0);
