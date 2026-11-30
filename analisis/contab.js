@@ -58,13 +58,14 @@ const sinTilde = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/
 
 /* ============================================================ período */
 function rango() {
+  if (K.fijo) return [K.fijo.a, K.fijo.b];
   if (K.modo === 'mes') return [K.mes + '-01', finMes(K.mes)];
   if (K.modo === 'anio') return [K.anio + '-01-01', K.anio + '-12-31'];
   return ['0000-01-01', '9999-12-31'];
 }
 const enPer = (f) => { const [a, b] = rango(); return f >= a && f <= b; };
-const perTxt = () => (K.modo === 'mes' ? mesTxt(K.mes) : K.modo === 'anio' ? 'Año ' + K.anio : 'Todo el historial');
-const mesesPer = () => (K.modo === 'mes' ? 1 : K.modo === 'anio' ? 12 : Math.max(1, mesesEntre(primeraFecha(), hoy())));
+const perTxt = () => (K.fijo ? K.fijo.txt : K.modo === 'mes' ? mesTxt(K.mes) : K.modo === 'anio' ? 'Año ' + K.anio : 'Todo el historial');
+const mesesPer = () => (K.fijo ? Math.max(1, mesesEntre(K.fijo.a, K.fijo.b)) : K.modo === 'mes' ? 1 : K.modo === 'anio' ? 12 : Math.max(1, mesesEntre(primeraFecha(), hoy())));
 const primeraFecha = () => [...K.docs.map((d) => d.fecha), ...K.movs.map((m) => m.fecha)].sort()[0] || hoy();
 const mesesEntre = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7)) + 1;
 
@@ -146,6 +147,8 @@ async function contab() {
   const V = $('#v-contabilidad');
   V.innerHTML = `<div class="cab"><div><h1 class="t">Contabilidad</h1><p>Ingresos, gastos, cuentas, cartera y resultados de HYDRO-ROV. Solo la ven los socios y quien lleva la contabilidad.</p></div>
       <div class="cab-acc"><button class="btn pri" data-ct="gasto">${ico('mas')}Registrar gasto</button><button class="btn" data-ct="ingreso">${ico('mas')}Registrar ingreso</button>
+      <button class="btn" data-ct="importar-elegir" title="Formato de Excel para cargar muchos gastos o ingresos a la vez">${ico('subir')}Importar desde Excel</button>
+      <button class="btn" data-ct="reportes" title="Informes listos para imprimir o guardar en PDF">${ico('pdf')}Imprimir reportes</button>
       <button class="btn" data-ct="exportar" title="Excel con ingresos, gastos, pagos, movimientos y saldos">${ico('descarga')}Exportar para el contador</button>
       <button class="btn" data-ct="drive" title="Carpeta de Drive con los soportes">${ico('drive')}Soportes en Drive</button></div></div>
     <div class="tabs ct-tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab${K.tab === k ? ' on' : ''}" data-tab="${k}" role="tab">${l}</button>`).join('')}</div>
@@ -212,9 +215,7 @@ function vResumen(B) {
     <div class="ct-kpis ct-k2">
       ${kp('Ingresos del período', pesos(R.tIng), 'valor antes de IVA')}${kp('Gastos del período', pesos(R.tCosto + R.tAdmin + R.tFin + R.tImp), R.tActivo ? pesos(R.tActivo) + ' en equipos aparte' : 'costos y gastos')}
       ${kp('Entró / salió de caja', `<span class="ok">${pesos(cj.ent)}</span>`, `salió ${pesos(cj.sal)}`)}${kp('Gastos sin soporte', sinSop.length, sinSop.length ? 'cárguelos para el contador' : 'todo soportado', sinSop.length ? 'alerta' : '')}</div>
-    <div class="ct-g2">
-      <section class="card ct-graf"><h3>Flujo de caja · últimos ${matchMedia('(max-width:640px)').matches ? 6 : 12} meses</h3>${grafFlujo()}</section>
-      <section class="card"><h3>Gastos por categoría · ${esc(perTxt())}</h3>${grafCats(R)}</section></div>
+    ${bloquesGraficos(a, b, matchMedia('(max-width:640px)').matches)}
     <div class="ct-g2">
       <section class="card"><h3>Por cobrar ${cobrar.length ? `<small>${cobrar.length}</small>` : ''}</h3>${cobrar.length ? cobrar.slice(0, 8).map(pend).join('') : '<p class="mut">No hay facturas por cobrar.</p>'}</section>
       <section class="card"><h3>Por pagar ${pagar.length + (P.socios > 0.5 ? 1 : 0) ? `<small>${pagar.length + (P.socios > 0.5 ? 1 : 0)}</small>` : ''}</h3>${pagar.slice(0, 8).map(pend).join('')}
@@ -222,28 +223,256 @@ function vResumen(B) {
         ${!pagar.length && !(P.socios > 0.5) ? '<p class="mut">Nada pendiente por pagar.</p>' : ''}</section></div>
     ${sinSop.length ? `<section class="card ct-sinsop"><h3>Gastos sin soporte <small>${sinSop.length}</small></h3>${sinSop.slice(0, 6).map((d) => `<button type="button" class="ct-pend" data-doc="${esc(d.id)}"><span><b>${esc(d.tercero)}</b><small>${esc(d.id)} · ${esc(fC(d.fecha))} · ${esc(d.sinSoporte ? 'sin soporte' + (d.motivoSin ? ': ' + d.motivoSin : '') : 'falta cargar el soporte')}</small></span><em>${pesos(d.total)}</em></button>`).join('')}</section>` : ''}`;
 }
-function grafFlujo() {
-  const fin = K.modo === 'mes' ? K.mes : K.modo === 'anio' ? (K.anio === hoy().slice(0, 4) ? hoy().slice(0, 7) : K.anio + '-12') : hoy().slice(0, 7);
-  const movil = matchMedia('(max-width:640px)').matches, nm = movil ? 6 : 12;
-  const M = []; for (let k = nm - 1; k >= 0; k--) { const m = sumMes(fin, -k), c = caja(m + '-01', finMes(m)); M.push({ m, e: c.ent, s: c.sal }); }
-  const max = Math.max(1, ...M.map((x) => Math.max(x.e, x.s)));
-  if (M.every((x) => !x.e && !x.s)) return '<p class="mut">Aún no hay recaudos ni pagos registrados.</p>';
-  const W = movil ? 340 : 640, H = movil ? 180 : 200, pb = 26, pt = 12, bw = (W - 20) / nm, alto = H - pb - pt, y = (v) => pt + alto - (v / max) * alto;
-  const marcas = [0, 0.5, 1].map((f) => `<line x1="0" x2="${W}" y1="${y(max * f)}" y2="${y(max * f)}" class="gl"/><text x="2" y="${y(max * f) - 3}" class="ax">${f ? '$' + compacto(max * f) : ''}</text>`).join('');
-  const barras = M.map((x, i) => { const x0 = 14 + i * bw; return `<g><title>${mesTxt(x.m)} · entró ${pesos(x.e)} · salió ${pesos(x.s)}</title>
-    <rect x="${x0 + bw * 0.14}" y="${y(x.e)}" width="${bw * 0.34}" height="${Math.max(0, pt + alto - y(x.e))}" rx="2" class="be"/>
-    <rect x="${x0 + bw * 0.52}" y="${y(x.s)}" width="${bw * 0.34}" height="${Math.max(0, pt + alto - y(x.s))}" rx="2" class="bs"/>
-    <text x="${x0 + bw / 2}" y="${H - 8}" text-anchor="middle" class="ax">${MESES[Number(x.m.slice(5)) - 1].slice(0, 3)}</text></g>`; }).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" class="ct-svg" role="img" aria-label="Entradas y salidas de caja por mes">${marcas}${barras}</svg>
-    <div class="ct-ley"><span><i class="be"></i>Entró</span><span><i class="bs"></i>Salió</span></div>`;
+/* ============================================================ gráficos (1.13.2)
+   SVG propios, sin librerías. Paleta validada (CVD y contraste) en claro y oscuro: --s1 ingresos/entradas,
+   --s2 gastos/salidas, --s3 y --s4 para los grupos de gasto. Cada marca tiene su detalle al pasar el dedo o el
+   mouse (data-tip) y cada gráfico de 2 series tiene su leyenda. */
+const compacto = (n) => (n >= 1e6 ? (Math.round(n / 1e5) / 10).toString().replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : String(Math.round(n)));
+const compactoS = (n) => (n < -0.5 ? '−$' : '$') + compacto(Math.abs(n));
+const mesCorto = (m) => MESES[Number(m.slice(5)) - 1].slice(0, 3);
+const mesesHasta = (fin, n) => { const M = []; for (let k = n - 1; k >= 0; k--) M.push(sumMes(fin, -k)); return M; };
+function mesesDe(a, b, minimo) {   // los meses del período; si es uno solo, los últimos «minimo» para que se vea la tendencia
+  const h = hoy(), z = (b > h ? h : b).slice(0, 7), ini = (a < '1900' ? primeraFecha() : a).slice(0, 7);
+  const n = Math.max(1, mesesEntre(ini, z));
+  return mesesHasta(z, Math.min(24, Math.max(n, minimo)));
 }
-const compacto = (n) => (n >= 1e6 ? (Math.round(n / 1e5) / 10).toString().replace('.', ',') + ' M' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : Math.round(n));
+function datosMes(m) {
+  const a = m + '-01', z = finMes(m), R = resultados(a, z), c = caja(a, z), h = hoy();
+  return { m, ing: R.tIng, gas: r2(R.tCosto + R.tAdmin + R.tFin + R.tImp + R.dep), neta: R.neta, ent: c.ent, sal: c.sal, disp: a > h ? null : posicion(z < h ? z : h).disponible };
+}
+function escala(min, max) {
+  const span = Math.max(1, max - min), p0 = span / 3, p = Math.pow(10, Math.floor(Math.log10(p0))), f = p0 / p;
+  const paso = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * p, T = [];
+  for (let v = Math.floor(min / paso) * paso; v <= Math.ceil(max / paso) * paso + paso / 2; v += paso) T.push(Math.round(v));
+  return T;
+}
+function barra(x, y0, y1, w, cls) {   // barra con el extremo de datos redondeado (4 px) y la base recta sobre el eje
+  const h = Math.abs(y1 - y0); if (h < 0.6) return '';
+  const r = Math.min(4, w / 2, h), s = y1 < y0 ? 1 : -1;
+  return `<path class="${cls}" d="M${x},${y0}V${y1 + s * r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + s * r}V${y0}Z"/>`;
+}
+const leyenda = (L) => `<div class="ct-ley">${L.map(([n, c]) => `<span><i class="${c}"></i>${esc(n)}</span>`).join('')}</div>`;
+/* barras agrupadas por mes: M = [{ m, v: [..] }], series = [[nombre, clase]] */
+function gBarras(M, series, o = {}) {
+  const vals = M.flatMap((x) => x.v);
+  if (!vals.some((v) => Math.abs(v) > 0.5)) return null;
+  const W = o.W || 640, H = o.H || 210, pl = 48, pr = 6, pt = 10, pb = 24;
+  const T = escala(Math.min(0, ...vals), Math.max(0, ...vals)), lo = T[0], hi = T[T.length - 1];
+  const y = (v) => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo || 1));
+  const bw = (W - pl - pr) / M.length, n = series.length, gap = 2, ancho = Math.max(3, Math.min(20, (bw * 0.7 - gap * (n - 1)) / n));
+  const grid = T.map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" class="${v === 0 ? 'g0' : 'gl'}"/><text x="${pl - 6}" y="${y(v) + 3.5}" text-anchor="end" class="ax">${compactoS(v)}</text>`).join('');
+  const anios = new Set(M.map((x) => x.m.slice(0, 4))).size > 1;
+  const cuerpo = M.map((x, i) => {
+    const cx = pl + i * bw + bw / 2, x0 = cx - (n * ancho + gap * (n - 1)) / 2;
+    const tip = mesTxt(x.m) + '\n' + series.map(([sn], k) => sn + ': ' + pesos(x.v[k])).join('\n');
+    const lab = mesCorto(x.m) + (anios && (i === 0 || x.m.endsWith('-01')) ? ' ' + x.m.slice(2, 4) : '');
+    return `<g class="hv" data-tip="${esc(tip)}"><rect class="hit" x="${pl + i * bw}" y="${pt}" width="${bw}" height="${H - pt - pb}"/>${x.v.map((v, k) => barra(x0 + k * (ancho + gap), y(0), y(v), ancho, series[k][1])).join('')}
+      ${M.length <= 14 || i % 2 === 0 ? `<text x="${cx}" y="${H - 7}" text-anchor="middle" class="ax">${lab}</text>` : ''}</g>`;
+  }).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" class="ct-svg" role="img" aria-label="${esc(o.aria || '')}">${grid}${cuerpo}</svg>${series.length > 1 ? leyenda(series) : ''}`;
+}
+/* una serie en línea (2 px, marcadores de 8 px), con el último valor rotulado */
+function gLinea(M, cls, o = {}) {
+  const P = M.filter((x) => x.v != null);
+  if (!P.length || !P.some((x) => Math.abs(x.v) > 0.5)) return null;
+  const W = o.W || 640, H = o.H || 210, pl = 48, pr = 58, pt = 14, pb = 24, vals = P.map((x) => x.v);
+  const T = escala(Math.min(0, ...vals), Math.max(0, ...vals)), lo = T[0], hi = T[T.length - 1];
+  const y = (v) => pt + (H - pt - pb) * (1 - (v - lo) / (hi - lo || 1)), bw = (W - pl - pr) / M.length, cx = (i) => pl + i * bw + bw / 2;
+  const grid = T.map((v) => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" class="${v === 0 ? 'g0' : 'gl'}"/><text x="${pl - 6}" y="${y(v) + 3.5}" text-anchor="end" class="ax">${compactoS(v)}</text>`).join('');
+  const pts = M.map((x, i) => (x.v == null ? null : [cx(i), y(x.v), x])).filter(Boolean);
+  const d = pts.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ',' + q[1].toFixed(1)).join('');
+  const anios = new Set(M.map((x) => x.m.slice(0, 4))).size > 1;
+  const ult = pts[pts.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" class="ct-svg" role="img" aria-label="${esc(o.aria || '')}">${grid}
+    <path d="${d}" class="ln ${cls}"/>
+    ${M.map((x, i) => `<g class="hv" data-tip="${esc(mesTxt(x.m) + '\n' + (o.nombre || '') + ': ' + (x.v == null ? '—' : pesos(x.v)))}"><rect class="hit" x="${pl + i * bw}" y="${pt}" width="${bw}" height="${H - pt - pb}"/>
+      ${x.v == null ? '' : `<circle cx="${cx(i)}" cy="${y(x.v)}" r="4" class="pt ${cls}"/>`}${M.length <= 14 || i % 2 === 0 ? `<text x="${cx(i)}" y="${H - 7}" text-anchor="middle" class="ax">${mesCorto(x.m)}${anios && (i === 0 || x.m.endsWith('-01')) ? ' ' + x.m.slice(2, 4) : ''}</text>` : ''}</g>`).join('')}
+    <text x="${ult[0] + 9}" y="${ult[1] + 4}" class="vl">${compactoS(ult[2].v)}</text></svg>`;
+}
+/* barras horizontales con nombre y valor (categorías, clientes, cuentas) */
+function hBarras(L, o = {}) {
+  if (!L.length) return null;
+  const max = Math.max(...L.map((x) => Math.abs(x[1]))) || 1;
+  return `<div class="ct-barras ct-hb">${L.map(([n, v, cls, sub]) => `<div class="ct-b hv" data-tip="${esc(n + '\n' + (sub || pesos(v)))}"><span title="${esc(n)}">${esc(n)}</span><i><b style="width:${Math.max(2, (Math.abs(v) / max) * 100)}%" class="${cls || 's1'}"></b></i><em class="${v < -0.5 ? 'rojo' : ''}">${pesos(v)}</em></div>`).join('')}</div>${o.ley ? leyenda(o.ley) : ''}`;
+}
+const GCLS = { COSTO: 's1', ADMIN: 's3', FINANCIERO: 's4', IMPUESTO: 's2', ACTIVO: 's0' };
 function grafCats(R) {
   const L = Object.keys(GRUPOS).filter((g) => g !== 'ACTIVO').flatMap((g) => R.G[g]).sort((x, y) => y[1] - x[1]);
   if (!L.length) return '<p class="mut">Sin gastos en el período.</p>';
-  const max = L[0][1], top = L.slice(0, 8), resto = L.slice(8).reduce((s, x) => s + x[1], 0);
-  if (resto) top.push(['Otras categorías', resto]);
-  return `<div class="ct-barras">${top.map(([c, v]) => `<div class="ct-b"><span title="${esc(c)}">${esc(c)}</span><i><b style="width:${Math.max(2, (v / max) * 100)}%" class="${esc(grupoDe(c))}"></b></i><em>${pesos(v)}</em></div>`).join('')}</div>`;
+  const top = L.slice(0, 8), resto = L.slice(8).reduce((s, x) => s + x[1], 0);
+  const F = top.map(([c, v]) => [c, v, GCLS[grupoDe(c)]]); if (resto) F.push(['Otras categorías', resto, 's0']);
+  const grupos = [...new Set(top.map(([c]) => grupoDe(c)))].map((g) => [GRUPOS[g].replace(/ de operación| y ventas/, ''), GCLS[g]]);
+  if (R.dep) F.push(['Depreciación de equipos', R.dep, 's3']);
+  return hBarras(F.sort((x, y) => y[1] - x[1]), { ley: grupos.length > 1 ? grupos : null });
+}
+function porCliente(a, b, n = 7) {
+  const m = new Map(); vivos('INGRESO').filter((d) => d.fecha >= a && d.fecha <= b).forEach((d) => m.set(d.tercero, (m.get(d.tercero) || 0) + d.base));
+  const L = [...m.entries()].sort((x, y) => y[1] - x[1]), top = L.slice(0, n), resto = L.slice(n).reduce((s, x) => s + x[1], 0);
+  return top.map(([c, v]) => [c, v, 's1']).concat(resto ? [['Otros clientes', resto, 's0']] : []);
+}
+/* cartera por edades: una barra apilada (azul neutro = al día; naranja de claro a oscuro = más vencido) */
+function gEdades(clase) {
+  const { B } = edades(vivos(clase), clase), tot = B.reduce((s, x) => s + x[1], 0);
+  if (tot < 0.5) return null;
+  return `<div class="ct-apil">${B.map(([l, v], i) => (v > 0.5 ? `<i class="e${i} hv" style="flex:${v}" data-tip="${esc(l + '\n' + pesos(v) + ' · ' + Math.round((v / tot) * 100) + '%')}"></i>` : '')).join('')}</div>
+    <div class="ct-ley ct-ley-ed">${B.map(([l, v], i) => `<span><i class="e${i}"></i>${l}<b>${pesos(v)}</b></span>`).join('')}</div>`;
+}
+function gCuentas(hasta) {
+  const L = K.cuentas.filter((c) => c.activa !== false).map((c) => { const v = saldoCuenta(c, hasta); return [c.nombre, v, v < -0.5 ? 's2' : 's1', c.tipo === 'SOCIO' ? (v < -0.5 ? 'la empresa le debe ' + pesos(-v) : pesos(v)) : c.tipo === 'TARJETA' && v < -0.5 ? 'deuda ' + pesos(-v) : pesos(v)]; })
+    .filter((x) => Math.abs(x[1]) > 0.5).sort((x, y) => y[1] - x[1]);
+  return hBarras(L, { ley: L.some((x) => x[1] < 0) ? [['Saldo a favor', 's1'], ['Deuda (a socios o tarjetas)', 's2']] : null });
+}
+const tarjetaG = (t, sub, g, vacio) => `<section class="card ct-graf"><h3>${t}${sub ? ` <small>${sub}</small>` : ''}</h3>${g || `<p class="mut">${vacio}</p>`}</section>`;
+/* los gráficos del Resumen (y del reporte impreso): W fijo para impresión */
+function bloquesGraficos(a, b, movil, imprimir) {
+  const ms = imprimir ? mesesDe(a, b, 6) : mesesHasta(((b > hoy() ? hoy() : b)).slice(0, 7), movil ? 6 : 12);
+  const D = ms.map(datosMes), W = movil ? 340 : 640, H = movil ? 190 : 210, o = { W, H };
+  let acu = 0; const ac = D.map((x) => ({ m: x.m, v: (acu = r2(acu + x.neta)) }));
+  const nm = ms.length + ' mes' + (ms.length === 1 ? '' : 'es'), R = resultados(a, b), corte = b > hoy() ? hoy() : b;
+  return `<div class="ct-g2">
+      ${tarjetaG('Ingresos y gastos por mes', nm, gBarras(D.map((x) => ({ m: x.m, v: [x.ing, x.gas] })), [['Ingresos', 's1'], ['Gastos', 's2']], Object.assign({ aria: 'Ingresos y gastos por mes' }, o)), 'Aún no hay ingresos ni gastos registrados.')}
+      ${tarjetaG('Utilidad acumulada', nm, gLinea(ac, 's1', Object.assign({ nombre: 'Utilidad acumulada', aria: 'Utilidad acumulada' }, o)), 'Sin resultados todavía.')}</div>
+    <div class="ct-g2">
+      ${tarjetaG('Flujo de caja: lo que entró y salió', nm, gBarras(D.map((x) => ({ m: x.m, v: [x.ent, x.sal] })), [['Entró', 's1'], ['Salió', 's2']], Object.assign({ aria: 'Entradas y salidas de caja' }, o)), 'Aún no hay recaudos ni pagos registrados.')}
+      ${tarjetaG('Disponible al cierre de cada mes', 'bancos, caja y billeteras', gLinea(D.map((x) => ({ m: x.m, v: x.disp })), 's1', Object.assign({ nombre: 'Disponible', aria: 'Disponible al cierre de cada mes' }, o)), 'Sin saldos en cuentas todavía.')}</div>
+    <div class="ct-g2">
+      <section class="card ct-graf"><h3>Gastos por categoría <small>${esc(perTxt())}</small></h3>${grafCats(R)}</section>
+      ${tarjetaG('Ingresos por cliente', esc(perTxt()), hBarras(porCliente(a, b)), 'Sin ingresos en el período.')}</div>
+    <div class="ct-g2">
+      ${tarjetaG('Cartera por cobrar según vencimiento', 'a hoy', gEdades('INGRESO'), 'No hay facturas por cobrar.')}
+      ${tarjetaG('Saldos de las cuentas', 'al ' + esc(fC(corte)), gCuentas(corte), 'Sin cuentas con saldo.')}</div>`;
+}
+/* detalle al pasar el mouse o tocar una marca */
+let tipEl = null;
+function verTip(el, x, y) {
+  if (!tipEl) { tipEl = document.createElement('div'); tipEl.id = 'ct-tip'; tipEl.setAttribute('role', 'tooltip'); document.body.appendChild(tipEl); }
+  const [t, ...r] = el.dataset.tip.split('\n');
+  tipEl.innerHTML = `<b>${esc(t)}</b>${r.map((l) => `<span>${esc(l)}</span>`).join('')}`; tipEl.classList.add('on');
+  const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  tipEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, x + 14)) + 'px'; tipEl.style.top = Math.max(8, y - h - 12 < 8 ? y + 18 : y - h - 12) + 'px';
+}
+const ocultarTip = () => { if (tipEl) tipEl.classList.remove('on'); };
+document.addEventListener('mousemove', (e) => { const g = e.target.closest && e.target.closest('#v-contabilidad .hv[data-tip]'); if (g) verTip(g, e.clientX, e.clientY); else ocultarTip(); });
+document.addEventListener('touchstart', (e) => { const g = e.target.closest && e.target.closest('#v-contabilidad .hv[data-tip]'); if (g) { const t = e.touches[0]; verTip(g, t.clientX, t.clientY); } else ocultarTip(); }, { passive: true });
+addEventListener('scroll', ocultarTip, { passive: true });
+
+/* ============================================================ reportes para imprimir o guardar en PDF (1.13.2) */
+const REPS = [['resumen', 'Resumen gerencial con gráficos'], ['resultados', 'Estado de resultados'], ['mensual', 'Mes a mes: ingresos, gastos, utilidad y caja'],
+  ['caja', 'Flujo de caja y saldos de las cuentas'], ['libIng', 'Libro de ingresos (facturas)'], ['libGas', 'Libro de gastos'], ['movs', 'Movimientos de tesorería'],
+  ['cartera', 'Cartera y cuentas por pagar'], ['trabajos', 'Resultado por trabajo'], ['simple', 'Régimen Simple e IVA'], ['presupuesto', 'Presupuesto contra lo ejecutado'], ['activos', 'Equipos y activos']];
+const PRESETS = { socios: ['resumen', 'resultados', 'mensual', 'caja', 'cartera', 'trabajos'], contador: ['resultados', 'libIng', 'libGas', 'movs', 'simple', 'activos'], completo: REPS.map((x) => x[0]) };
+function elegirReportes() {
+  const [a0, b0] = rango(), ini = a0 < '1900' ? primeraFecha() : a0, fin = b0 > '9000' ? hoy() : b0;
+  const sel = new Set(K.repSel || PRESETS.socios);
+  const md = abrirModal(`<div class="mh"><h3>Imprimir reportes</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
+    <div class="mb ct-rep-m">
+      <div class="lb">Período</div>
+      <div class="chips" id="rp-per">${[['per', perTxt()], ['mes', 'Este mes'], ['anio', 'Este año'], ['rango', 'Otras fechas']].map(([k, l], i) => `<button type="button" class="chip${i ? '' : ' on'}" data-p="${k}">${esc(l)}</button>`).join('')}</div>
+      <div class="ct-rep-f hide" id="rp-rango"><label class="campo"><span>Desde</span><input type="date" id="rp-a" value="${esc(ini)}"></label><label class="campo"><span>Hasta</span><input type="date" id="rp-b" value="${esc(fin)}"></label></div>
+      <div class="lb" style="margin-top:14px">Qué incluir</div>
+      <div class="chips" id="rp-pre"><button type="button" class="chip" data-pre="socios">Para los socios</button><button type="button" class="chip" data-pre="contador">Para el contador</button><button type="button" class="chip" data-pre="completo">Completo</button></div>
+      <div class="ct-rep-l">${REPS.map(([k, l]) => `<label class="chk"><input type="checkbox" value="${k}"${sel.has(k) ? ' checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div>
+      <p class="ayuda-c" style="margin:10px 0 0">Se abre la vista del reporte; desde ahí lo imprime o, en «Destino», elige «Guardar como PDF».</p></div>
+    <div class="mf"><button class="btn" data-x="cerrar">Cancelar</button><button class="btn pri" data-x="ver">${ico('pdf')}Ver reporte</button></div>`);
+  md.classList.add('ct-md');
+  let per = 'per';
+  md.addEventListener('click', (e) => {
+    const p = e.target.closest('[data-p]'); if (p) { per = p.dataset.p; $$('#rp-per .chip', md).forEach((c) => c.classList.toggle('on', c === p)); md.querySelector('#rp-rango').classList.toggle('hide', per !== 'rango'); return; }
+    const pr = e.target.closest('[data-pre]'); if (pr) { const S = new Set(PRESETS[pr.dataset.pre]); $$('.ct-rep-l input', md).forEach((c) => { c.checked = S.has(c.value); }); return; }
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'cerrar') return cerrarModal();
+    const ks = $$('.ct-rep-l input', md).filter((c) => c.checked).map((c) => c.value);
+    if (!ks.length) { HR.toast('Elija al menos un reporte.', 'err'); return; }
+    let a, b, txt;
+    if (per === 'per') { a = ini; b = fin; txt = perTxt(); }
+    else if (per === 'mes') { a = hoy().slice(0, 7) + '-01'; b = finMes(hoy().slice(0, 7)); txt = mesTxt(hoy().slice(0, 7)); }
+    else if (per === 'anio') { a = hoy().slice(0, 4) + '-01-01'; b = hoy().slice(0, 4) + '-12-31'; txt = 'Año ' + hoy().slice(0, 4); }
+    else { a = md.querySelector('#rp-a').value; b = md.querySelector('#rp-b').value; if (!a || !b || a > b) { HR.toast('Revise las fechas del período.', 'err'); return; } txt = 'Del ' + fC(a) + ' al ' + fC(b); }
+    K.repSel = ks; cerrarModal(); verReporte(ks, a, b, txt);
+  });
+}
+const htmlDe = (fn) => { const t = document.createElement('div'); fn(t); return t.innerHTML; };
+function repMensual(a, b) {
+  const D = mesesDe(a, b, 1).map(datosMes), T = (k) => D.reduce((s, x) => s + (x[k] || 0), 0);
+  return `<div class="card"><h3>Mes a mes</h3><div class="tw"><table class="tabla ct-t"><thead><tr><th>Mes</th><th class="r">Ingresos</th><th class="r">Gastos</th><th class="r">Utilidad</th><th class="r">Entró a caja</th><th class="r">Salió de caja</th><th class="r">Disponible al cierre</th></tr></thead><tbody>
+    ${D.map((x) => `<tr><td>${esc(mesTxt(x.m))}</td><td class="r">${pesos(x.ing)}</td><td class="r">${pesos(x.gas)}</td><td class="r"><b class="${x.neta < 0 ? 'rojo' : ''}">${pesos(x.neta)}</b></td><td class="r">${pesos(x.ent)}</td><td class="r">${pesos(x.sal)}</td><td class="r">${x.disp == null ? '—' : pesos(x.disp)}</td></tr>`).join('')}
+    <tr class="totr"><td><b>Total</b></td><td class="r"><b>${pesos(T('ing'))}</b></td><td class="r"><b>${pesos(T('gas'))}</b></td><td class="r"><b>${pesos(T('neta'))}</b></td><td class="r"><b>${pesos(T('ent'))}</b></td><td class="r"><b>${pesos(T('sal'))}</b></td><td></td></tr></tbody></table></div>
+    <p class="mut">Gastos incluye la depreciación de los equipos. Cifras causadas por la fecha de cada factura o gasto; la caja, por la fecha de cada pago.</p></div>`;
+}
+function repCaja(a, b) {
+  const corte = b > hoy() ? hoy() : b, cj = caja(a, b);
+  const fila = (c) => { const ini = saldoCuenta(c, masDias(a, -1)), fin = saldoCuenta(c, corte); return `<tr><td>${esc(c.nombre)}<small>${esc(CU_TIPOS[c.tipo] || c.tipo)}</small></td><td class="r">${pesos(ini)}</td><td class="r">${pesos(r2(fin - ini))}</td><td class="r"><b class="${fin < -0.5 ? 'rojo' : ''}">${pesos(fin)}</b></td></tr>`; };
+  return `<div class="card"><h3>Flujo de caja del período</h3><div class="ct-kpis ct-k2">${kp('Entró', pesos(cj.ent), 'recaudos, aportes y préstamos')}${kp('Salió', pesos(cj.sal), 'pagos, abonos y retiros')}${kp('Diferencia', pesos(r2(cj.ent - cj.sal)), '', cj.ent - cj.sal < 0 ? 'neg' : '')}${kp('Disponible al ' + esc(fC(corte)), pesos(posicion(corte).disponible), 'bancos, caja y billeteras')}</div></div>
+    <div class="card"><h3>Saldos de las cuentas</h3><div class="tw"><table class="tabla ct-t"><thead><tr><th>Cuenta</th><th class="r">Saldo inicial</th><th class="r">Movimiento</th><th class="r">Saldo al ${esc(fC(corte))}</th></tr></thead><tbody>${K.cuentas.map(fila).join('') || '<tr><td colspan="4">Sin cuentas.</td></tr>'}</tbody></table></div>
+    <p class="mut">En el bolsillo de un socio, un saldo negativo es lo que la empresa le debe.</p></div>`;
+}
+function repLibro(clase, a, b) {
+  const ing = clase === 'INGRESO', L = K.docs.filter((d) => d.clase === clase && d.fecha >= a && d.fecha <= b).sort((x, y) => (x.fecha + x.id < y.fecha + y.id ? -1 : 1));
+  const vivosL = L.filter((d) => !d.anulado), T = (f) => vivosL.reduce((s, d) => s + f(d), 0);
+  const tit = ing ? 'Libro de ingresos' : 'Libro de gastos';
+  if (!L.length) return `<div class="card"><h3>${tit}</h3><p class="mut">Sin registros en el período.</p></div>`;
+  const conIva = L.some((d) => d.iva > 0.5), conRet = L.some((d) => d.retTotal > 0.5), conSal = L.some((d) => saldo(d) > 0.5);   // columnas vacías no se imprimen
+  const C = [['Fecha', (d) => esc(fC(d.fecha))], ['Código', (d) => `<span class="mono">${esc(d.id)}</span>${d.numero ? `<small>${esc(d.numero)}</small>` : ''}`],
+    [ing ? 'Cliente' : 'Proveedor', (d) => esc(d.tercero) + (d.nit ? `<small>${esc(d.nit)}</small>` : '')],
+    ['Concepto', (d) => esc(d.categoria || '') + (d.concepto && d.concepto !== d.categoria ? `<small>${esc(d.concepto)}</small>` : '') + (d.anulado ? '<small>ANULADO</small>' : '')],
+    ['Base', (d) => pesos(d.base), 'r', (d) => d.base]];
+  if (conIva) C.push(['IVA', (d) => (d.iva ? pesos(d.iva) : ''), 'r', (d) => d.iva]);
+  if (conRet) C.push(['Retenciones', (d) => (d.retTotal ? pesos(d.retTotal) : ''), 'r', (d) => d.retTotal]);
+  C.push(['Total', (d) => `<b>${pesos(d.total)}</b>`, 'r', (d) => d.total]);
+  if (conSal) C.push(['Saldo', (d) => (saldo(d) > 0.5 ? pesos(saldo(d)) : '—'), 'r', saldo]);
+  if (!ing) C.push(['Soporte', (d) => (d.soporte ? 'Sí' : d.sinSoporte ? 'No tiene' : 'Falta')]);
+  return `<div class="card"><h3>${tit} <small>${L.length} registro${L.length === 1 ? '' : 's'}</small></h3><div class="tw"><table class="tabla ct-t ct-libro"><thead><tr>${C.map((c) => `<th class="${c[2] || ''}">${c[0]}</th>`).join('')}</tr></thead><tbody>
+    ${L.map((d) => `<tr class="${d.anulado ? 'anul' : ''}">${C.map((c) => `<td class="${c[2] || ''}">${c[1](d)}</td>`).join('')}</tr>`).join('')}
+    <tr class="totr">${C.map((c, i) => (i === 0 ? '<td colspan="4"><b>Total (sin anulados)</b></td>' : i < 4 ? '' : `<td class="${c[2] || ''}">${c[3] ? `<b>${pesos(T(c[3]))}</b>` : ''}</td>`)).join('')}</tr></tbody></table></div></div>`;
+}
+function repMovs(a, b) {
+  const L = flujos().filter((f) => f.fecha >= a && f.fecha <= b);
+  if (!L.length) return '<div class="card"><h3>Movimientos de tesorería</h3><p class="mut">Sin movimientos en el período.</p></div>';
+  return `<div class="card"><h3>Movimientos de tesorería <small>${L.length}</small></h3><div class="tw"><table class="tabla ct-t"><thead><tr><th>Fecha</th><th>Detalle</th><th>Cuenta</th><th class="r">Entró</th><th class="r">Salió</th></tr></thead><tbody>
+    ${L.map((f) => `<tr class="${f.clase === 'INT' ? 'int' : ''}"><td>${esc(fC(f.fecha))}<small>${esc(f.ref || '')}</small></td><td>${esc(f.det)}${f.sub ? `<small>${esc(f.sub)}</small>` : ''}</td><td>${esc((cuenta(f.cuenta) || {}).nombre || '')}</td><td class="r">${f.valor > 0 ? pesos(f.valor) : ''}</td><td class="r">${f.valor < 0 ? pesos(-f.valor) : ''}</td></tr>`).join('')}</tbody></table></div>
+    <p class="mut">Las transferencias entre cuentas propias aparecen en las dos cuentas (sale de una y entra a la otra).</p></div>`;
+}
+function repResumen(a, b) {
+  const R = resultados(a, b), corte = b > hoy() ? hoy() : b, P = posicion(corte), cj = caja(a, b);
+  const porCobrar = vivos('INGRESO').reduce((s, d) => s + saldo(d), 0), porPagar = vivos('GASTO').reduce((s, d) => s + saldo(d), 0);
+  const margen = R.tIng ? Math.round((R.neta / R.tIng) * 100) : null;
+  return `<div class="ct-kpis">${kp('Ingresos', pesos(R.tIng), 'antes de IVA')}${kp('Gastos', pesos(r2(R.tCosto + R.tAdmin + R.tFin + R.tImp + R.dep)), 'incluye depreciación')}
+      ${kp('Utilidad', pesos(R.neta), margen == null ? '' : margen + '% de los ingresos', R.neta < 0 ? 'neg' : '')}${kp('Disponible al ' + esc(fC(corte)), pesos(P.disponible), 'bancos, caja y billeteras')}</div>
+    <div class="ct-kpis ct-k2">${kp('Entró a caja', pesos(cj.ent), '')}${kp('Salió de caja', pesos(cj.sal), '')}${kp('Por cobrar (a hoy)', pesos(porCobrar), '')}${kp('Por pagar (a hoy)', pesos(porPagar + P.socios), P.socios > 0.5 ? pesos(P.socios) + ' a socios' : '')}</div>
+    ${bloquesGraficos(a, b, false, true)}`;
+}
+function verReporte(ks, a, b, txt) {
+  K.fijo = { a, b, txt };
+  let cuerpo = '';
+  try {
+    const SEC = {
+      resumen: () => repResumen(a, b), resultados: () => htmlDe(iResultados), mensual: () => repMensual(a, b), caja: () => repCaja(a, b),
+      libIng: () => repLibro('INGRESO', a, b), libGas: () => repLibro('GASTO', a, b), movs: () => repMovs(a, b), cartera: () => htmlDe(iCartera),
+      trabajos: () => htmlDe(iTrabajos), simple: () => htmlDe(iSimple), presupuesto: () => htmlDe(iPresupuesto), activos: () => htmlDe(iActivos) };
+    cuerpo = ks.map((k) => `<section class="rp-sec rp-${k}"><h2>${esc(REPS.find((x) => x[0] === k)[1])}</h2>${SEC[k]()}</section>`).join('');
+  } finally { K.fijo = null; }
+  const ahora = new Date(), quien = (HR.S.user && HR.S.user.nombre) || '';
+  const fecha = ahora.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' }) + ', ' + ahora.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  const viejo = document.getElementById('rep-vista'); if (viejo) viejo.remove();
+  const v = document.createElement('div'); v.id = 'rep-vista';
+  v.innerHTML = `<div class="rep-bar"><b>Vista del reporte</b><span>${esc(txt)} · ${ks.length} sección${ks.length === 1 ? '' : 'es'}</span>
+      <button class="btn" data-rp="otro">${ico('lapiz')}Cambiar</button><button class="btn pri" data-rp="imprimir">${ico('pdf')}Imprimir o guardar PDF</button><button class="btn" data-rp="cerrar" aria-label="Cerrar">${ico('x')}<span class="tx">Cerrar</span></button></div>
+    <div class="rep-hoja">
+      <header class="rp-cab"><svg class="rp-logo" aria-hidden="true"><use href="#logo-app"/></svg><div><div class="rp-marca"><span>HYDRO</span><span class="r">-ROV</span></div><small>Inspección de redes con equipo robotizado</small></div>
+        <div class="rp-tit"><b>Informe contable de gestión</b><span>${esc(txt)}</span><small>Generado el ${esc(fecha)}${quien ? ' por ' + esc(quien) : ''}</small></div></header>
+      <nav class="rp-ind">${ks.map((k, i) => `<span>${i + 1}. ${esc(REPS.find((x) => x[0] === k)[1])}</span>`).join('')}</nav>
+      ${cuerpo}
+      <footer class="rp-pie">Cifras de gestión calculadas con lo registrado en HYDRO-ROV Análisis. La contabilidad oficial, las declaraciones y los estados financieros los elabora y firma el contador. · hydro-rov.com</footer></div>`;
+  document.body.appendChild(v); document.body.classList.add('con-reporte');
+  v.scrollTop = 0;
+  v.addEventListener('click', (e) => {
+    const x = e.target.closest('[data-rp]'); if (!x) return;
+    if (x.dataset.rp === 'cerrar') { v.remove(); document.body.classList.remove('con-reporte'); return; }
+    if (x.dataset.rp === 'otro') { v.remove(); document.body.classList.remove('con-reporte'); elegirReportes(); return; }
+    const t0 = document.title; document.title = 'HYDRO-ROV - Informe contable - ' + txt.replace(/[\\/:*?"<>|]/g, '-');
+    const volver = () => { document.title = t0; removeEventListener('afterprint', volver); };
+    addEventListener('afterprint', volver); window.print(); setTimeout(volver, 60000);
+  });
 }
 
 /* ---------- ingresos y gastos */
@@ -378,7 +607,7 @@ function iCartera(X) {
     + `<p class="mut" style="margin-top:6px">Las edades se cuentan desde el vencimiento (o 30 días después de la fecha, si no tiene). Este informe es a hoy, no depende del período.</p>`;
 }
 function iSimple(X) {
-  const y = K.modo === 'anio' || K.modo === 'todo' ? (K.modo === 'todo' ? hoy().slice(0, 4) : K.anio) : K.mes.slice(0, 4), t = Number(K.cfg.tarifaRST) || 0;
+  const y = K.fijo ? K.fijo.b.slice(0, 4) : K.modo === 'anio' || K.modo === 'todo' ? (K.modo === 'todo' ? hoy().slice(0, 4) : K.anio) : K.mes.slice(0, 4), t = Number(K.cfg.tarifaRST) || 0;
   const filas = [1, 2, 3, 4, 5, 6].map((b) => {
     const a = `${y}-${String(b * 2 - 1).padStart(2, '0')}-01`, z = finMes(`${y}-${String(b * 2).padStart(2, '0')}`);
     const ing = vivos('INGRESO').filter((d) => d.fecha >= a && d.fecha <= z), gas = vivos('GASTO').filter((d) => d.fecha >= a && d.fecha <= z);
@@ -466,7 +695,7 @@ function abrirDoc(d0) {
     : Object.entries(GRUPOS).map(([g, l]) => `<optgroup label="${esc(l)}">${catsG().filter((x) => x[1] === g).map(([n]) => `<option${n === d.categoria ? ' selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('');
   const T = terceros(d.clase);
   const md = abrirModal(`<div class="mh"><h3>${nuevo ? (ing ? 'Registrar ingreso' : 'Registrar gasto') : esc(d.id) + (d.anulado ? ' · anulado' : '')}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
-    <div class="mb ct-form">
+    <div class="mb ct-form">${nuevo ? `<button type="button" class="ct-imp-atajo" data-x="a-importar">${ico('subir')}<span>¿Son varios ${ing ? 'ingresos' : 'gastos'}? <b>Descargue el formato de Excel e impórtelos todos a la vez</b></span></button>` : ''}
       <div class="ct-sopz" id="sop-z">${sopZona(d, null, ing)}</div>
       <div class="frm">
         <label class="campo"><span>Fecha</span><input type="date" data-k="fecha" value="${esc(d.fecha)}"></label>
@@ -530,6 +759,7 @@ function abrirDoc(d0) {
     const b = e.target.closest('[data-x]'); if (!b) return;
     const x = b.dataset.x;
     if (x === 'cerrar') return cerrarModal();
+    if (x === 'a-importar') { cerrarModal(); return importar(d.clase); }
     if (x === 'ret') { b.parentNode.classList.toggle('open'); return; }
     if (x === 'iva') { const i = md.querySelector('[data-m="iva"]'); leer(); i.value = miles(Math.round((d.base * (K.cfg.ivaTarifa || 19)) / 100)); totales(); return; }
     if (x === 'sop-ver') return verSoporte(d.id);
@@ -862,6 +1092,13 @@ async function leerArchivo(file, clase) {
   return out;
 }
 
+function elegirImportar() {
+  const md = abrirModal(`<div class="mh"><h3>Importar desde Excel</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
+    <div class="mb"><p class="ayuda-c" style="margin:0 0 14px">Descargue el formato, llénelo con todos los registros y cárguelo: la app revisa cada fila antes de guardar.</p>
+      <div class="ct-imp-el"><button type="button" class="ct-imp-op" data-cl="GASTO">${ico('subir')}<b>Gastos</b><span>Compras, servicios, viáticos, nómina…</span></button>
+      <button type="button" class="ct-imp-op" data-cl="INGRESO">${ico('subir')}<b>Ingresos</b><span>Facturas o cuentas de cobro emitidas</span></button></div></div>`);
+  md.addEventListener('click', (e) => { const o = e.target.closest('[data-cl]'); if (o) { cerrarModal(); importar(o.dataset.cl); return; } if (e.target.closest('[data-x="cerrar"]')) cerrarModal(); });
+}
 function importar(clase) {
   const ing = clase === 'INGRESO', st = { filas: null, dups: false };
   const md = abrirModal(`<div class="mh"><h3>Importar ${nombreClase(clase).toLowerCase()} desde Excel</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
@@ -1011,6 +1248,8 @@ document.addEventListener('click', (e) => {
     if (a === 'gasto') return abrirDoc({ clase: 'GASTO', fecha: hoy(), tercero: '', nit: '', categoria: 'Transporte y combustible', concepto: '', cotId: '', numero: '', base: 0, iva: 0, otros: 0, ret: {}, tipoSoporte: 'FACTURA_ELECTRONICA', deducible: true, pagos: [] });
     if (a === 'ingreso') return abrirDoc({ clase: 'INGRESO', fecha: hoy(), tercero: '', nit: '', categoria: 'Inspección CCTV', concepto: '', cotId: '', numero: '', base: 0, iva: 0, otros: 0, ret: {}, tipoSoporte: 'FACTURA_ELECTRONICA', pagos: [] });
     if (a === 'exportar') return exportar();
+    if (a === 'reportes') return elegirReportes();
+    if (a === 'importar-elegir') return elegirImportar();
     if (a === 'importar') return importar(b.dataset.clase);
     if (a === 'drive') { const w = window.open('', '_blank'); HR.apiOk('contCarpeta').then((r) => { if (w) w.location.href = r.url; else window.open(r.url, '_blank', 'noopener'); }).catch((err) => { if (w) w.close(); HR.toast(esc(err.message), 'err'); }); return; }
     if (a === 'per') { const d = Number(b.dataset.d); if (K.modo === 'mes') K.mes = sumMes(K.mes, d); else K.anio = String(Number(K.anio) + d); pintar(); return; }

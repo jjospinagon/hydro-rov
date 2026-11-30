@@ -276,6 +276,20 @@ function pintarUsuario() {
 }
 function menu(on) { document.body.classList.toggle('menu', on == null ? !document.body.classList.contains('menu') : on); }
 $('#burger').addEventListener('click', () => menu());
+/* menú lateral en computador: fijo (ocupa su columna) o libre (oculto; se abre con ☰ encima del contenido y se cierra
+   solo al elegir). La elección queda guardada en este equipo. En celular siempre es el menú ☰ (estándar EVA). */
+function menuFijo(v) {
+  if (v != null) { try { localStorage.setItem('hr_menu', v ? 'fijo' : 'libre'); } catch (e) { /* modo privado */ } }
+  let fijo = true; try { fijo = localStorage.getItem('hr_menu') !== 'libre'; } catch (e) { /* nada */ }
+  document.body.classList.toggle('menu-libre', !fijo);
+  const b = $('#side-fijar');
+  b.innerHTML = fijo ? `${ico('panel')}<span>Ocultar menú</span>` : `${ico('pin')}<span>Fijar menú</span>`;
+  b.title = fijo ? 'Ocultar el menú lateral (se abre con el botón ☰)' : 'Dejar el menú siempre visible a la izquierda';
+  b.setAttribute('aria-pressed', String(fijo));
+  if (v != null) { menu(false); setTimeout(() => dispatchEvent(new Event('resize')), 260); }
+}
+$('#side-fijar').addEventListener('click', () => menuFijo(document.body.classList.contains('menu-libre')));
+menuFijo();
 $('#velo').addEventListener('click', () => menu(false));
 $('#side').addEventListener('click', (e) => {
   const a = e.target.closest('a[data-v]'); if (!a) return;
@@ -298,7 +312,7 @@ async function salir() {
 window.addEventListener('hashchange', route);
 async function route() {
   if (!S.user) return;
-  const p = (location.hash.replace(/^#/, '') || (esConta() ? 'contabilidad' : 'informes')).split('/');
+  const p = (location.hash.replace(/^#/, '') || (esConta() ? 'contabilidad' : 'inicio')).split('/');
   if (esConta()) return ver(p[0] === 'cuenta' ? 'cuenta' : 'contabilidad');
   if (S.recienCreado && !(p[0] === 'informe' && decodeURIComponent(p[1] || '') === S.recienCreado)) S.recienCreado = null;
   const M = window.HRMod || {};
@@ -309,12 +323,13 @@ async function route() {
   if (p[0] === 'cotizaciones' || p[0] === 'agenda') return ver(p[0]);
   if ((p[0] === 'usuarios' || p[0] === 'auditoria' || p[0] === 'contabilidad') && esCreador()) return ver(p[0]);
   if (p[0] === 'cuenta') return ver('cuenta');
-  return ver('informes');
+  if (p[0] === 'informes') return ver('informes');
+  return ver('inicio');
 }
 function ver(v) {
   $$('#side a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === v || (v === 'editor' && a.dataset.v === 'informes') || (v === 'cotizacion' && a.dataset.v === 'cotizaciones')));
   $$('.vista').forEach((s) => s.classList.toggle('on', s.id === 'v-' + v));
-  const t = { informes: 'Informes de inspección', usuarios: 'Usuarios', auditoria: 'Registro de actividad', cuenta: 'Mi cuenta', cotizaciones: 'Cotizaciones', cotizacion: 'Cotización', agenda: 'Agenda de visitas y trabajos', contabilidad: 'Contabilidad' }[v];
+  const t = { inicio: 'Mapa de trabajos', informes: 'Informes de inspección', usuarios: 'Usuarios', auditoria: 'Registro de actividad', cuenta: 'Mi cuenta', cotizaciones: 'Cotizaciones', cotizacion: 'Cotización', agenda: 'Agenda de visitas y trabajos', contabilidad: 'Contabilidad' }[v];
   if (t) $('#ctx-t').textContent = t;
   window.scrollTo(0, 0);
   if (v === 'informes') cargarLista();
@@ -325,6 +340,7 @@ function ver(v) {
   if (v === 'cotizaciones' && M.listaCot) M.listaCot();
   if (v === 'agenda' && M.agenda) M.agenda();
   if (v === 'contabilidad' && M.contab) M.contab();
+  if (v === 'inicio' && M.inicio) M.inicio();
 }
 
 /* ============================================================ lista de informes */
@@ -1637,7 +1653,7 @@ function vistaLista(v) {
   $('#lista').classList.toggle('hide', v === 'mapa'); $('#mapa-w').classList.toggle('hide', v !== 'mapa');
   if (v === 'mapa') pintarMapaGlobal();
 }
-document.addEventListener('click', (e) => { const b = e.target.closest('[data-vista-l]'); if (b) { vistaLista(b.dataset.vistaL); if (b.classList.contains('kpi')) $('#mapa-w').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-vista-l]'); if (b && b.dataset.vistaL === 'mapa') { location.hash = 'inicio'; return; } if (b) { vistaLista(b.dataset.vistaL); if (b.classList.contains('kpi')) $('#mapa-w').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
 
 /* ubicación del informe: mapa para elegir el punto, GPS y búsqueda de dirección */
 let mapaU = null, pinU = null;
