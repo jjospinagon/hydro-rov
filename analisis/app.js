@@ -171,10 +171,11 @@ $('#f-cambio').addEventListener('submit', async (e) => {
 /* ============================================================ aplicación */
 const esCreador = () => S.user && S.user.rol === 'CREADOR';
 const esLector = () => S.user && S.user.rol === 'LECTOR';
+const esAux = () => S.user && S.user.rol === 'AUXILIAR';   // auxiliar de gastos: solo Contabilidad → Gastos
 function entrar() {
   clearInterval(hudTimer); hudTimer = null;
   $('#boot').classList.add('hide'); $('#login').classList.add('hide'); $('#app').classList.remove('hide');
-  document.body.classList.toggle('es-creador', esCreador()); document.body.classList.toggle('es-lector', esLector());
+  document.body.classList.toggle('es-creador', esCreador()); document.body.classList.toggle('es-lector', esLector()); document.body.classList.toggle('es-aux', esAux());
   pintarUsuario();
   $('#ver').textContent = 'v' + (C.VERSION || '');
   route();
@@ -209,7 +210,8 @@ async function salir() {
 window.addEventListener('hashchange', route);
 async function route() {
   if (!S.user) return;
-  const p = (location.hash.replace(/^#/, '') || 'informes').split('/');
+  const p = (location.hash.replace(/^#/, '') || (esAux() ? 'contabilidad' : 'informes')).split('/');
+  if (esAux()) return ver(p[0] === 'cuenta' ? 'cuenta' : 'contabilidad');
   if (S.recienCreado && !(p[0] === 'informe' && decodeURIComponent(p[1] || '') === S.recienCreado)) S.recienCreado = null;
   const M = window.HRMod || {};
   if (M.salir && !(p[0] === 'cotizacion' && p[1])) await M.salir();
@@ -1401,7 +1403,7 @@ function anotar(o, alCerrar) {
 function setSync(c, t) { const s = $('#sync'); s.className = c; $('#sync-t').textContent = t; }
 /* utilidades compartidas con los módulos Cotizaciones y Agenda (cotizar.js, agenda.js) */
 HR.ui = { $, $$, ico, uid, sleep, pn, hoy, hace, abrirModal, cerrarModal, confirmar, setSync, ver, cargarLeaflet, capaOSM, comprimir, pinHR: (g) => pinHR(g, true),
-  esCreador: () => esCreador(), esLector: () => esLector(),
+  esCreador: () => esCreador(), esLector: () => esLector(), esAux: () => esAux(),
   crearInforme: async (general) => {
     const r = await apiOk('crear', { informe: { estado: 'BORRADOR', general: Object.assign({ tipo: 'CCTV con equipo robotizado', departamento: 'Quindío', equipo: C.EQUIPO_DEFECTO, fechaInspeccion: hoy(), fechaInforme: hoy() }, general),
       tramos: [nuevoTramo()], conclusiones: '', recomendaciones: '', alcance: '', firmas: firmasBase() } });
@@ -1694,7 +1696,7 @@ async function verUsuarios() {
     <div class="card"><h3>${ico('mas')}Agregar usuario</h3><form class="frm" id="u-form">
       <label class="campo w2"><span>Correo</span><input id="u-email" type="email" required placeholder="persona@correo.com"></label>
       <label class="campo"><span>Nombre</span><input id="u-nombre" required></label>
-      <label class="campo"><span>Rol</span><select id="u-rol"><option value="EDITOR">Editor · crea y edita informes</option><option value="LECTOR">Lector · solo consulta</option><option value="CREADOR">Creador · acceso total</option></select></label>
+      <label class="campo"><span>Rol</span><select id="u-rol"><option value="EDITOR">Editor · crea y edita informes</option><option value="LECTOR">Lector · solo consulta</option><option value="AUXILIAR">Auxiliar de gastos · solo registra gastos</option><option value="CREADOR">Creador · acceso total</option></select></label>
       <div class="campo w4 fila-acc"><button class="btn pri" type="submit">${ico('mas')}Crear usuario</button><p class="nota-acc">Se genera una clave temporal que el usuario cambia en su primer ingreso.</p></div></form></div>
     <div class="tw"><table class="tabla resp"><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody id="u-tb"><tr><td colspan="5"><div class="spin"></div></td></tr></tbody></table></div>`;
   $('#u-form').addEventListener('submit', async (e) => {
@@ -1732,7 +1734,7 @@ async function cargarUsuarios() {
   try {
     const r = await apiOk('usuarios');
     $('#u-tb').innerHTML = r.usuarios.map((u) => `<tr data-u="${esc(u.email)}"><td><div class="u-quien"><b>${esc(u.nombre)}</b><span>${esc(u.email)}</span></div></td>
-      <td class="r-rol">${u.creadorFijo ? '<span class="rol CREADOR">CREADOR</span>' : `<select class="inp" data-uc="rol" style="height:34px;width:auto">${['CREADOR', 'EDITOR', 'LECTOR'].map((x) => `<option${x === u.rol ? ' selected' : ''}>${x}</option>`).join('')}</select>`}</td>
+      <td class="r-rol">${u.creadorFijo ? '<span class="rol CREADOR">CREADOR</span>' : `<select class="inp" data-uc="rol" style="height:34px;width:auto">${['CREADOR', 'EDITOR', 'LECTOR', 'AUXILIAR'].map((x) => `<option${x === u.rol ? ' selected' : ''}>${x}</option>`).join('')}</select>`}</td>
       <td class="r-est">${u.bloqueado ? '<span class="est" style="color:var(--err)">Bloqueado</span>' : !u.activo ? '<span class="est">Inactivo</span>' : u.debeCambiar ? '<span class="est REVISION">Pendiente 1er ingreso</span>' : '<span class="est EMITIDO">Activo</span>'}</td>
       <td class="r-ult" data-l="Último ingreso:" style="color:var(--mut)">${u.ultimoIngreso ? esc(hace(u.ultimoIngreso)) : '—'}</td>
       <td class="r-acc"><div class="u-acc">${u.bloqueado ? '<button class="btn xs" data-uc="desbloquear">Desbloquear</button>' : ''}<button class="btn xs" data-uc="nombre" data-nombre="${esc(u.nombre)}">Editar nombre</button><button class="btn xs" data-uc="reiniciar">Reiniciar clave</button>${u.creadorFijo ? '' : `<button class="btn xs ${u.activo ? 'peligro' : ''}" data-uc="activo">${u.activo ? 'Desactivar' : 'Activar'}</button>`}</div></td></tr>`).join('');

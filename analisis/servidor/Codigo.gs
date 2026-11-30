@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.10.1 (2026-11-29)';
+var VERSION = '1.11.0 (2026-11-29)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -36,7 +36,7 @@ var CFG = {
   MAX_FOTO: 10 * 1024 * 1024,
   MAX_EXPORT: 36 * 1024 * 1024,
   MAX_TROZO: 8 * 1024 * 1024,
-  ROLES: ['CREADOR', 'EDITOR', 'LECTOR']
+  ROLES: ['CREADOR', 'EDITOR', 'LECTOR', 'AUXILIAR']   // AUXILIAR: solo registra gastos en Contabilidad
 };
 var GENERICO = 'Correo o contraseña incorrectos.';
 
@@ -80,6 +80,7 @@ function despachar_(q) {
   if (a === 'yo') return { ok: true, usuario: publico_(ses.email, ses.user) };
   if (a === 'cambiarClave') return cambiarClave_(ses, q);
   if (ses.user.debeCambiar) throw Falla_('Debe crear su contraseña personal antes de continuar.', 'CAMBIAR');
+  if (ses.user.rol === 'AUXILIAR' && AUX_ACCIONES.indexOf(a) < 0) throw Falla_('Su usuario solo puede registrar gastos.', 'PERMISO');
 
   switch (a) {
     case 'listar': return listar_(ses);
@@ -121,25 +122,39 @@ function despachar_(q) {
     case 'pushProbar': return pushProbar_(ses);
     case 'agendaGuardar': puede_(ses, 'editar'); return agendaGuardar_(ses, q);
     case 'agendaEliminar': puede_(ses, 'editar'); return agendaEliminar_(ses, q);
-    case 'contDatos': puede_(ses, 'admin'); return contDatos_();
-    case 'contCuenta': puede_(ses, 'admin'); return contCuentaGuardar_(ses, q);
-    case 'contCuentaEliminar': puede_(ses, 'admin'); return contCuentaEliminar_(ses, q);
-    case 'contDoc': puede_(ses, 'admin'); return contDocGuardar_(ses, q);
-    case 'contPago': puede_(ses, 'admin'); return contPago_(ses, q);
-    case 'contPagoQuitar': puede_(ses, 'admin'); return contPagoQuitar_(ses, q);
-    case 'contEliminar': puede_(ses, 'admin'); return contDocEliminar_(ses, q);
-    case 'contMov': puede_(ses, 'admin'); return contMovGuardar_(ses, q);
-    case 'contCfg': puede_(ses, 'admin'); return contCfg_(ses, q);
-    case 'contImportar': puede_(ses, 'admin'); return contImportar_(ses, q);
-    case 'contSoporte': puede_(ses, 'admin'); return contSoporte_(ses, q);
-    case 'contSoporteLeer': puede_(ses, 'admin'); return contSoporteLeer_(q);
-    case 'contSoporteQuitar': puede_(ses, 'admin'); return contSoporteQuitar_(ses, q);
-    case 'contExport': puede_(ses, 'admin'); return contExport_(ses, q);
-    case 'contCarpeta': puede_(ses, 'admin'); return contCarpeta_();
+    case 'contDatos': contNivel_(ses, 'GASTOS'); return contDatos_(ses);
+    case 'contCuenta': contNivel_(ses, 'TOTAL'); return contCuentaGuardar_(ses, q);
+    case 'contCuentaEliminar': contNivel_(ses, 'TOTAL'); return contCuentaEliminar_(ses, q);
+    case 'contDoc': contNivel_(ses, 'GASTOS'); return contDocGuardar_(ses, q);
+    case 'contPago': contNivel_(ses, 'GASTOS'); return contPago_(ses, q);
+    case 'contPagoQuitar': contNivel_(ses, 'GASTOS'); return contPagoQuitar_(ses, q);
+    case 'contEliminar': contNivel_(ses, 'GASTOS'); return contDocEliminar_(ses, q);
+    case 'contMov': contNivel_(ses, 'TOTAL'); return contMovGuardar_(ses, q);
+    case 'contCfg': contNivel_(ses, 'TOTAL'); return contCfg_(ses, q);
+    case 'contImportar': contNivel_(ses, 'GASTOS'); return contImportar_(ses, q);
+    case 'contSoporte': contNivel_(ses, 'GASTOS'); return contSoporte_(ses, q);
+    case 'contSoporteLeer': contNivel_(ses, 'GASTOS'); return contSoporteLeer_(ses, q);
+    case 'contSoporteQuitar': contNivel_(ses, 'GASTOS'); return contSoporteQuitar_(ses, q);
+    case 'contExport': contNivel_(ses, 'TOTAL'); return contExport_(ses, q);
+    case 'contCarpeta': contNivel_(ses, 'TOTAL'); return contCarpeta_();
   }
   throw Falla_('Acción desconocida.');
 }
 
+var AUX_ACCIONES = ['contDatos', 'contDoc', 'contPago', 'contPagoQuitar', 'contEliminar', 'contSoporte', 'contSoporteLeer', 'contSoporteQuitar', 'contImportar'];
+/* contabilidad: los creadores la ven completa; el AUXILIAR solo los gastos (registrar, importar, cargar soportes y editar los suyos) */
+function contNivel_(ses, nivel) {
+  var r = ses.user.rol;
+  if (r === 'CREADOR') return 'TOTAL';
+  if (r === 'AUXILIAR' && nivel === 'GASTOS') return 'GASTOS';
+  throw Falla_('Esta opción de contabilidad es solo para los socios.', 'PERMISO');
+}
+var esAux_ = function (ses) { return ses.user.rol === 'AUXILIAR'; };
+function auxPropio_(ses, d) {
+  if (!esAux_(ses)) return;
+  if (!d || d.clase !== 'GASTO') throw Falla_('Su usuario solo puede trabajar con gastos.', 'PERMISO');
+  if (d.creadoPor !== ses.email) throw Falla_('Solo puede modificar los gastos que usted registró.', 'PERMISO');
+}
 function puede_(ses, que) {
   var r = ses.user.rol;
   if (que === 'admin' && r !== 'CREADOR') throw Falla_('Esta opción es solo para los creadores.', 'PERMISO');
@@ -1374,7 +1389,13 @@ function contPagoLimpio_(C, p) {
   if (!contCuenta_(C, p.cuenta)) throw Falla_('Elija la cuenta del pago.');
   return { id: 'P' + aleatorio_(4).toUpperCase(), fecha: f, valor: v, cuenta: String(p.cuenta), ref: txt_(p.ref, 80), nota: txt_(p.nota, 300) };
 }
-function contDatos_() { var C = leerCont_(); return { ok: true, cfg: C.cfg, cuentas: C.cuentas, docs: C.docs, movs: C.movs }; }
+function contDatos_(ses) {
+  var C = leerCont_();
+  if (ses && esAux_(ses)) return { ok: true, limitado: true, cfg: { catsGasto: C.cfg.catsGasto || [], ivaTarifa: C.cfg.ivaTarifa || 19, ivaResp: !!C.cfg.ivaResp },
+    cuentas: C.cuentas.filter(function (c) { return c.activa !== false; }).map(function (c) { return { id: c.id, nombre: c.nombre, tipo: c.tipo, socio: c.socio, activa: true }; }),
+    docs: C.docs.filter(function (d) { return d.clase === 'GASTO'; }), movs: [] };
+  return { ok: true, cfg: C.cfg, cuentas: C.cuentas, docs: C.docs, movs: C.movs };
+}
 
 /* importación desde Excel (1.10.1): todo o nada. Se validan todas las filas; si alguna falla no se guarda ninguna. */
 function contImportar_(ses, q) {
@@ -1382,6 +1403,7 @@ function contImportar_(ses, q) {
   if (!L.length) throw Falla_('El archivo no trae filas para importar.');
   if (L.length > 500) throw Falla_('Máximo 500 filas por importación.');
   var clase = q.clase === 'INGRESO' ? 'INGRESO' : 'GASTO', errores = [], aviso = null, total = 0;
+  if (esAux_(ses) && clase !== 'GASTO') throw Falla_('Su usuario solo puede importar gastos.', 'PERMISO');
   var r = conCandado_(function () {
     var C = leerCont_(), limpios = [];
     L.forEach(function (f, i) {
@@ -1466,11 +1488,13 @@ function contDocLimpio_(v) {
 }
 function contDocGuardar_(ses, q) {
   var v = q.doc || {}, d = contDocLimpio_(v), nuevo = !v.id, aviso = null;
+  if (esAux_(ses) && d.clase !== 'GASTO') throw Falla_('Su usuario solo puede registrar gastos.', 'PERMISO');
   var r = conCandado_(function () {
     var C = leerCont_(), prev = null;
     if (!nuevo) {
       prev = contBuscar_(C.docs, String(v.id));
       if (!prev) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+      auxPropio_(ses, prev);
       if (prev.ver && v.ver !== prev.ver && !q.forzar) return { ok: false, codigo: 'CONFLICTO', error: 'Otra persona (' + nombreCorto_(prev.actPor) + ') modificó este registro. Recargue.' };
       if (prev.clase !== d.clase) throw Falla_('No se puede cambiar el tipo de un registro guardado.');
       Object.keys(d).forEach(function (k) { prev[k] = d[k]; });
@@ -1506,6 +1530,7 @@ function contPago_(ses, q) {
   var r = conCandado_(function () {
     var C = leerCont_(), d = contBuscar_(C.docs, String(q.id || ''));
     if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    auxPropio_(ses, d);
     if (d.anulado) throw Falla_('El documento está anulado.');
     var p = contPagoLimpio_(C, q.pago);
     contTotales_(d);
@@ -1525,6 +1550,7 @@ function contPagoQuitar_(ses, q) {
   return conCandado_(function () {
     var C = leerCont_(), d = contBuscar_(C.docs, String(q.id || ''));
     if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    auxPropio_(ses, d);
     var n = d.pagos.length;
     d.pagos = d.pagos.filter(function (p) { return p.id !== String(q.pagoId || ''); });
     if (d.pagos.length === n) throw Falla_('Ese pago ya no existe.');
@@ -1539,6 +1565,7 @@ function contDocEliminar_(ses, q) {
   return conCandado_(function () {
     var C = leerCont_(), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
     if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    auxPropio_(ses, d);
     if (d.soporte && d.soporte.fileId) { try { DriveApp.getFileById(d.soporte.fileId).setTrashed(true); } catch (x) { /* ya no estaba */ } }
     C.docs = C.docs.filter(function (x) { return x.id !== id; }); C.movs = C.movs.filter(function (x) { return x.id !== id; });
     guardarCont_(C);
@@ -1606,6 +1633,7 @@ function contSoporte_(ses, q) {
   return conCandado_(function () {
     var C = leerCont_(), id = String(q.id || ''), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
     if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    if (esAux_(ses) && (d.clase !== 'GASTO' || (d.soporte && d.creadoPor !== ses.email))) throw Falla_('Solo puede cargar soportes a gastos que no lo tengan o que usted registró.', 'PERMISO');
     if (d.soporte && d.soporte.fileId) { try { DriveApp.getFileById(d.soporte.fileId).setTrashed(true); } catch (x) { /* ya no estaba */ } }
     var ext = mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg';
     var nombre = (d.id + ' · ' + (d.tercero || d.concepto || d.tipo || '') + ' · ' + d.fecha).replace(/[\\/:*?"<>|]/g, '-').slice(0, 140) + ext;
@@ -1618,9 +1646,10 @@ function contSoporte_(ses, q) {
     return { ok: true, soporte: d.soporte, ver: d.ver };
   });
 }
-function contSoporteLeer_(q) {
+function contSoporteLeer_(ses, q) {
   var C = leerCont_(), id = String(q.id || ''), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
   if (!d || !d.soporte) return { ok: false, error: 'Ese registro no tiene soporte.' };
+  if (esAux_(ses) && d.clase !== 'GASTO') throw Falla_('Su usuario solo puede ver gastos.', 'PERMISO');
   var f; try { f = DriveApp.getFileById(d.soporte.fileId); } catch (x) { return { ok: false, error: 'El soporte ya no está en Drive.' }; }
   if (f.isTrashed()) return { ok: false, error: 'El soporte está en la papelera de Drive.' };
   var bl = f.getBlob();
@@ -1630,6 +1659,7 @@ function contSoporteQuitar_(ses, q) {
   return conCandado_(function () {
     var C = leerCont_(), id = String(q.id || ''), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
     if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    auxPropio_(ses, d);
     if (d.soporte && d.soporte.fileId) { try { DriveApp.getFileById(d.soporte.fileId).setTrashed(true); } catch (x) { /* ya no estaba */ } }
     d.soporte = null; d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
     guardarCont_(C);

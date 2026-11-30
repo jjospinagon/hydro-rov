@@ -142,16 +142,21 @@ const reemplazar = (L, x) => { const i = L.findIndex((y) => y.id === x.id); if (
 
 /* ============================================================ vista principal */
 const TABS = [['resumen', 'Resumen'], ['ingresos', 'Ingresos'], ['gastos', 'Gastos'], ['cuentas', 'Cuentas y movimientos'], ['informes', 'Informes'], ['ajustes', 'Ajustes']];
+const yoEmail = () => (((HR.S || {}).user || {}).email || '');
+const propio = (d) => !K.aux || !d.id || d.creadoPor === yoEmail();
 async function contab() {
   const V = $('#v-contabilidad');
-  V.innerHTML = `<div class="cab"><div><h1 class="t">Contabilidad</h1><p>Ingresos, gastos, cuentas, cartera y resultados de HYDRO-ROV. Solo la ven los creadores.</p></div>
-      <div class="cab-acc"><button class="btn pri" data-ct="gasto">${ico('mas')}Registrar gasto</button><button class="btn" data-ct="ingreso">${ico('mas')}Registrar ingreso</button>
-      <button class="btn" data-ct="exportar" title="Excel con ingresos, gastos, pagos, movimientos y saldos">${ico('descarga')}Exportar para el contador</button></div></div>
-    <div class="tabs ct-tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab${K.tab === k ? ' on' : ''}" data-tab="${k}" role="tab">${l}</button>`).join('')}</div>
+  K.aux = !!(U.esAux && U.esAux());
+  if (K.aux) K.tab = 'gastos';
+  const tabs = K.aux ? [['gastos', 'Gastos']] : TABS;
+  V.innerHTML = `<div class="cab"><div><h1 class="t">${K.aux ? 'Gastos de HYDRO-ROV' : 'Contabilidad'}</h1><p>${K.aux ? 'Registre cada gasto con la foto o el PDF del soporte. Los socios reciben un aviso de cada registro.' : 'Ingresos, gastos, cuentas, cartera y resultados de HYDRO-ROV. Solo la ven los socios.'}</p></div>
+      <div class="cab-acc"><button class="btn pri" data-ct="gasto">${ico('mas')}Registrar gasto</button>${K.aux ? '' : `<button class="btn" data-ct="ingreso">${ico('mas')}Registrar ingreso</button>
+      <button class="btn" data-ct="exportar" title="Excel con ingresos, gastos, pagos, movimientos y saldos">${ico('descarga')}Exportar para el contador</button>`}</div></div>
+    <div class="tabs ct-tabs${K.aux ? ' hide' : ''}" role="tablist">${tabs.map(([k, l]) => `<button class="tab${K.tab === k ? ' on' : ''}" data-tab="${k}" role="tab">${l}</button>`).join('')}</div>
     <div class="tools ct-per" id="ct-per"></div>
     <div id="ct-cuerpo"><div class="vacio"><div class="spin" style="margin:0 auto"></div></div></div>`;
   try { await cargar(); } catch (e) { $('#ct-cuerpo').innerHTML = `<div class="vacio"><h3>No se pudo cargar la contabilidad</h3><p>${esc(e.message)}</p></div>`; return; }
-  if (HR.cargarCotizaciones && HR.cotIndice && !(HR.cotIndice() || []).length) HR.cargarCotizaciones().then(() => { if (K.tab === 'informes') pintar(); }).catch(() => {});
+  if (!K.aux && HR.cargarCotizaciones && HR.cotIndice && !(HR.cotIndice() || []).length) HR.cargarCotizaciones().then(() => { if (K.tab === 'informes') pintar(); }).catch(() => {});
   pintar();
   if (HR.avisos) HR.avisos.leidos('contabilidad');
 }
@@ -171,6 +176,7 @@ function pintar() {
 }
 /* sin cuenta bancaria todavía: se trabaja con el «bolsillo» de cada socio; la empresa queda debiéndoles lo que paguen */
 function avisoSinBanco() {
+  if (K.aux) return '';
   if (K.cuentas.some((c) => c.tipo === 'BANCO')) return '';
   return `<div class="ct-aviso">${ico('conta')}<div><b>Aún sin cuenta bancaria</b><span>Registre los gastos como pagados desde el bolsillo del socio que los pagó: la app lleva lo que la empresa le debe a cada uno. Cuando abran la cuenta, créela aquí y registre el aporte de capital.</span></div>
     <button class="btn sm" data-ct="cuenta" data-tipo="BANCO">${ico('mas')}Crear cuenta bancaria</button></div>`;
@@ -178,7 +184,7 @@ function avisoSinBanco() {
 /* los dos bolsillos de los socios se crean solos la primera vez que se registra algo */
 let creandoBolsillos = null;
 function asegurarCuentas() {
-  if (K.cuentas.length) return Promise.resolve();
+  if (K.cuentas.length || K.aux) return Promise.resolve();
   if (creandoBolsillos) return creandoBolsillos;
   const socios = (HR.C && HR.C.SOCIOS && HR.C.SOCIOS.length) ? HR.C.SOCIOS : ['Socio 1', 'Socio 2'];
   creandoBolsillos = (async () => {
@@ -288,7 +294,7 @@ function tablaDocs(F, ing) {
       <td class="c-val r" data-l="Total"><b>${pesos(d.total)}</b>${d.retTotal ? `<small>neto ${pesos(d.neto)}</small>` : ''}</td>
       <td class="c-sal r" data-l="Saldo"><b class="${saldo(d) > 0.5 ? '' : 'mut'}">${pesos(saldo(d))}</b>${d.vence && saldo(d) > 0.5 ? `<small>vence ${esc(fC(d.vence))}</small>` : ''}</td>
       <td class="c-est"><span class="est ct-${e}">${EST[e]}</span>${!ing && !d.anulado ? (d.soporte ? `<span class="ct-sop ok" title="Con soporte">${ico('clip', 'i mini')}</span>` : `<span class="ct-sop no" title="${d.sinSoporte ? 'Registrado sin soporte' : 'Falta el soporte'}">${ico('clip', 'i mini')}</span>`) : ''}</td>
-      <td class="c-acc">${saldo(d) > 0.5 ? `<button type="button" class="btn xs" data-ct="pagar" data-id="${esc(d.id)}">${ing ? 'Recibir pago' : 'Pagar'}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+      <td class="c-acc">${saldo(d) > 0.5 && propio(d) ? `<button type="button" class="btn xs" data-ct="pagar" data-id="${esc(d.id)}">${ing ? 'Recibir pago' : 'Pagar'}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 
 /* ---------- cuentas y movimientos */
@@ -460,7 +466,7 @@ function cuentaDefecto(socio) {
 function abrirDoc(d0) {
   const nuevo = !d0.id, d = JSON.parse(JSON.stringify(d0)), ing = d.clase === 'INGRESO';
   d.ret = d.ret || {};
-  if (!K.cuentas.length) { asegurarCuentas().then(() => abrirDoc(d0)).catch((err) => HR.toast(esc(err.message), 'err')); return; }
+  if (!K.cuentas.length && !K.aux) { asegurarCuentas().then(() => abrirDoc(d0)).catch((err) => HR.toast(esc(err.message), 'err')); return; }
   const cats = ing ? catsI().map((c) => `<option${c === d.categoria ? ' selected' : ''}>${esc(c)}</option>`).join('')
     : Object.entries(GRUPOS).map(([g, l]) => `<optgroup label="${esc(l)}">${catsG().filter((x) => x[1] === g).map(([n]) => `<option${n === d.categoria ? ' selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('');
   const T = terceros(d.clase);
@@ -492,12 +498,19 @@ function abrirDoc(d0) {
         ${(d.pagos || []).map((p) => `<div class="ct-pg"><span><b>${pesos(p.valor)}</b><small>${esc(fC(p.fecha))} · ${esc((cuenta(p.cuenta) || {}).nombre || '')}${p.ref ? ' · ' + esc(p.ref) : ''}</small></span><button type="button" class="btn xs fant peligro" data-x="pago-quitar" data-p="${esc(p.id)}" aria-label="Quitar pago">${ico('x')}</button></div>`).join('') || '<p class="mut">Sin pagos todavía.</p>'}
         ${saldo(d) > 0.5 && !d.anulado ? `<button type="button" class="btn sm" data-x="pagar">${ico('mas')}${ing ? 'Registrar pago recibido' : 'Registrar pago'}</button>` : ''}</div>`}
       <label class="campo"><span>Notas</span><textarea data-k="nota" rows="2">${esc(d.nota || '')}</textarea></label>
-      ${!nuevo ? `<label class="chk"><input type="checkbox" data-k="anulado"${d.anulado ? ' checked' : ''}><span>Anulado (no cuenta en informes; se conserva el registro)</span></label>` : ''}
+      ${!nuevo && propio(d) ? `<label class="chk"><input type="checkbox" data-k="anulado"${d.anulado ? ' checked' : ''}><span>Anulado (no cuenta en informes; se conserva el registro)</span></label>` : ''}
       ${!nuevo ? `<p class="mut ct-aud">Creado por ${esc(d.creadoPor || '')} · ${esc(HR.fFecha(d.creado))}${d.actPor ? ' · última edición ' + esc(d.actPor) : ''}</p>` : ''}
     </div>
-    <div class="mf">${nuevo ? '' : `<button class="btn peligro ct-del" data-x="eliminar" aria-label="Eliminar">${ico('basura')}<span class="tx">Eliminar</span></button><span style="flex:1"></span>`}<button class="btn" data-x="cerrar">Cancelar</button><button class="btn pri" data-x="guardar">${nuevo ? 'Guardar' : 'Guardar cambios'}</button></div>`);
+    <div class="mf">${propio(d) ? `${nuevo ? '' : `<button class="btn peligro ct-del" data-x="eliminar" aria-label="Eliminar">${ico('basura')}<span class="tx">Eliminar</span></button><span style="flex:1"></span>`}<button class="btn" data-x="cerrar">Cancelar</button><button class="btn pri" data-x="guardar">${nuevo ? 'Guardar' : 'Guardar cambios'}</button>` : '<span class="mut ct-solover">Registrado por otra persona: solo puede cargarle el soporte.</span><button class="btn pri" data-x="cerrar">Cerrar</button>'}</div>`);
   md.classList.add('ct-md');
-  const st = { archivo: null, forma: ing ? 'credito' : 'contado' };
+  const soloVer = !propio(d);
+  if (soloVer) {
+    md.querySelectorAll('.ct-form input, .ct-form select, .ct-form textarea').forEach((el) => { if (!el.closest('#sop-z')) el.disabled = true; });
+    md.querySelectorAll('[data-x="pagar"], [data-x="pago-quitar"], [data-x="iva"], [data-x="sop-quitar"], [data-x="sop-otro"]').forEach((el) => el.remove());
+    const sin = md.querySelector('#sop-z .ct-sin'); if (sin) sin.remove(); const mot = md.querySelector('#sop-motf'); if (mot) mot.remove();
+  }
+  const st = { archivo: null, forma: ing ? 'credito' : (K.cuentas.length ? 'contado' : 'credito') };
+  if (!K.cuentas.length) { const c = md.querySelector('[data-forma="contado"]'); if (c) c.disabled = true; }
   const leer = () => {
     md.querySelectorAll('[data-k]').forEach((i) => { const k = i.dataset.k; if (k.startsWith('act.')) return; d[k] = i.type === 'checkbox' ? i.checked : i.value; });
     md.querySelectorAll('[data-m]').forEach((i) => { const k = i.dataset.m, v = num(i.value); if (k.startsWith('r.')) d.ret[k.slice(2)] = v; else d[k] = v; });
@@ -517,7 +530,16 @@ function abrirDoc(d0) {
     if (e.target.matches('[data-m]')) { const v = num(e.target.value); e.target.value = v ? miles(v) + (Math.round(v) !== v ? ',' + String(Math.round((v % 1) * 100)).padStart(2, '0') : '') : ''; totales(); }
     if (e.target.matches('[data-k="categoria"]') && !ing) md.querySelector('#ct-act').classList.toggle('hide', grupoDe(e.target.value) !== 'ACTIVO');
     if (e.target.matches('[data-k="tercero"]')) { const t = T.find(([n]) => n === e.target.value); const nit = md.querySelector('[data-k="nit"]'); if (t && !nit.value) nit.value = t[1] || ''; }
-    if (e.target.id === 'sop-file') { const f = e.target.files[0]; if (f) { st.archivo = f; md.querySelector('#sop-z').innerHTML = sopZona(d, f); } }
+    if (e.target.id === 'sop-file') {
+      const f = e.target.files[0]; if (!f) return;
+      if (soloVer) {
+        const pr = HR.progreso('Subiendo el soporte a Drive…'); pr.set(0.5);
+        subirSoporte(d.id, f).then((r) => { const o = K.docs.find((y) => y.id === d.id); Object.assign(o, { soporte: r.soporte, ver: r.ver, sinSoporte: false }); pintar(); abrirDoc(o); HR.toast('Soporte cargado.', 'ok'); })
+          .catch((err) => HR.toast(esc(err.message), 'err')).finally(() => pr.fin());
+        return;
+      }
+      st.archivo = f; md.querySelector('#sop-z').innerHTML = sopZona(d, f);
+    }
     if (e.target.id === 'sop-sin') md.querySelector('#sop-motf').classList.toggle('hide', !e.target.checked);
   });
   md.addEventListener('click', async (e) => {
