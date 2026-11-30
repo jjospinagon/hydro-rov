@@ -1098,3 +1098,17 @@ body.con-reporte{overflow:hidden}
 body[data-vista="inicio"] .b-ini,body.es-conta .b-ini{display:none}
 @media (max-width:1100px){.b-ini span{display:none}.b-ini{padding:0 10px}}
 @media (max-width:400px){.b-ini .i:first-child{display:none}.b-ini{width:34px;height:34px;padding:0;justify-content:center}}
+
+/* ---------- 1.13.5: préstamos de los socios y bolsillo compartido */
+.ct-aviso-b{display:flex;gap:8px;flex-wrap:wrap;flex:none}
+.ct-pagoi .lb{font-size:12px;color:var(--mut);font-weight:500;margin-bottom:6px}
+.ct-forma3{flex-wrap:wrap}
+.ct-debe{display:flex;align-items:center;gap:12px;padding:10px 12px;margin:4px 0 10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--warn) 45%,transparent);background:color-mix(in srgb,var(--warn) 10%,transparent)}
+.ct-debe span{flex:1;min-width:0}.ct-debe b{display:block;font-size:13.5px}.ct-debe small{display:block;font-size:12px;color:var(--mut)}
+.est.ct-SOCIO{background:rgba(231,102,36,.16);color:#f2a57a}
+body.light .est.ct-SOCIO{color:#a9440f}
+.rep-hoja .est.ct-SOCIO{color:#a9440f}
+@media (max-width:640px){.ct-aviso-b{width:100%}.ct-aviso-b .btn{flex:1}.ct-debe{flex-wrap:wrap}.ct-debe .btn{width:100%}}
+.ct-kpis .kpi .s:has(.s2){white-space:normal;line-height:1.35}
+@media (max-width:640px){.chips.seg.ct-forma3{display:grid;grid-template-columns:1fr;border-radius:14px;width:100%}.chips.seg.ct-forma3 .chip{border-radius:10px;text-align:left;padding-left:14px}}
+.ct-pend em.SOCIO{color:#f2a57a}body.light .ct-pend em.SOCIO{color:#a9440f}
