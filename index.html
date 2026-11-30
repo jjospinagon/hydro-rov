@@ -164,6 +164,19 @@ td.n{text-align:right;white-space:nowrap}tr:last-child td{border-bottom:0}
 /* Clientes */
 .clientes{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:40px}
 .clientes span{padding:10px 18px;border-radius:980px;background:var(--alt);color:var(--sub);font-size:16px}
+/* Descargas: brochure y folleto en PDF */
+.desc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:48px;text-align:left}
+.dc{background:var(--tile);border-radius:20px;box-shadow:var(--shadow);overflow:hidden;display:flex;flex-direction:column}
+.dc .pv{height:250px;background:light-dark(#E9EDF0,#0B111D);display:flex;align-items:center;justify-content:center;padding:24px;overflow:hidden}
+.dc .pv img{width:auto;height:auto;max-width:100%;max-height:202px;display:block;border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,.12),0 14px 30px rgba(0,0,0,.14)}
+.dc .tx{padding:24px 26px 26px;display:flex;flex-direction:column;gap:8px;flex:1}
+.dc .k{font-family:"IBM Plex Mono",ui-monospace,monospace;font-weight:500;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--teal)}
+.dc p{color:var(--sub);font-size:16px}
+.dc .btn{margin-top:auto;align-self:flex-start;gap:10px}
+.dc .btn svg{width:18px;height:18px}
+.dc .tx > .btn{margin-top:14px}
+@media (max-width:760px){.desc{grid-template-columns:minmax(0,1fr)}.dc .pv{height:210px}.dc .pv img{max-height:162px}}
+@media (max-height:560px) and (orientation:landscape){.dc .pv{height:170px}.dc .pv img{max-height:122px}}
 
 /* Contacto */
 .mail{font-size:clamp(22px,3vw,30px);font-weight:600;letter-spacing:-.02em;margin-top:30px;overflow-wrap:anywhere}
@@ -469,7 +482,26 @@ footer{background:var(--alt);border-top:1px solid var(--line);padding:56px 0 32p
  </div>
 </section>
 
-<section class="sec" id="contacto">
+<section class="sec" id="descargas">
+ <div class="wrap c">
+  <h2>Para llevar.</h2>
+  <p class="sub">Descargue la presentación de la empresa y el folleto, para guardarlos o compartirlos con su equipo.</p>
+  <div class="desc">
+   <article class="dc">
+    <div class="pv"><img src="media/desc-brochure.jpg" width="402" height="520" loading="lazy" alt="Portada del brochure de HYDRO-ROV"></div>
+    <div class="tx"><span class="k">Brochure · 4 páginas</span><h3>Presentación de la empresa</h3><p>Por qué inspeccionar, cómo trabajamos, la localización con 512 Hz, los servicios, los equipos y qué se entrega.</p>
+     <a class="btn pri" href="media/HYDRO-ROV-Brochure.pdf" download="HYDRO-ROV - Brochure.pdf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Descargar PDF · 0,4 MB</a></div>
+   </article>
+   <article class="dc">
+    <div class="pv"><img src="media/desc-folleto.jpg" width="900" height="695" loading="lazy" alt="Folleto de HYDRO-ROV abierto, cara exterior"></div>
+    <div class="tx"><span class="k">Folleto · hoja carta, dos caras</span><h3>Folleto de servicios</h3><p>Lo esencial en una hoja: servicios, localización del daño, entregable y cómo pedir una cotización. Se dobla en tres.</p>
+     <a class="btn pri" href="media/HYDRO-ROV-Folleto.pdf" download="HYDRO-ROV - Folleto.pdf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Descargar PDF · 0,2 MB</a></div>
+   </article>
+  </div>
+ </div>
+</section>
+
+<section class="sec alt" id="contacto">
  <div class="wrap c">
   <h2>Empecemos por un tramo.</h2>
   <p class="sub">Cuéntenos dónde está la red, cuántos tramos son y de qué diámetro. Le respondemos con el alcance y una propuesta.</p>
@@ -489,7 +521,7 @@ footer{background:var(--alt);border-top:1px solid var(--line);padding:56px 0 32p
  <div class="wrap">
   <div class="cols">
    <div><a class="logo" href="#inicio" style="padding:0"><b>HYDRO-</b><span>ROV</span></a><p style="margin-top:10px;max-width:26em">Inspección de redes con sonda y equipo robotizado.</p></div>
-   <div><h4>La empresa</h4><a href="#como">Cómo trabajamos</a><a href="#equipos">Equipos</a><a href="#localizacion">Localización</a></div>
+   <div><h4>La empresa</h4><a href="#como">Cómo trabajamos</a><a href="#equipos">Equipos</a><a href="#localizacion">Localización</a><a href="#descargas">Brochure y folleto</a></div>
    <div><h4>Servicios</h4><a href="#servicios">Inspección CCTV</a><a href="#entregable">Entregable</a><a href="#clientes">Para quién</a></div>
    <div><h4>Contacto</h4><a href="mailto:contacto@hydro-rov.com">contacto@hydro-rov.com</a><a href="https://www.instagram.com/hydrorov.co/" target="_blank" rel="noopener">Instagram @hydrorov.co</a><a href="#contacto">Solicitar inspección</a></div>
   </div>
