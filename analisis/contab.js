@@ -678,6 +678,24 @@ const opt = (o, sel) => Object.entries(o).map(([k, l]) => `<option value="${k}"$
 const optCuentas = (sel, filtro = () => true) => K.cuentas.filter((c) => (c.activa !== false || c.id === sel) && filtro(c)).map((c) => `<option value="${esc(c.id)}"${c.id === sel ? ' selected' : ''}>${esc(c.nombre)}</option>`).join('');
 const terceros = (clase) => [...new Map(K.docs.filter((d) => !clase || d.clase === clase).map((d) => [d.tercero, d.nit])).entries()];
 const optCots = (sel) => ((HR.cotIndice ? HR.cotIndice() : []) || []).filter((c) => c.estado !== 'NO_APROBADA' || c.id === sel).map((c) => `<option value="${esc(c.id)}"${c.id === sel ? ' selected' : ''}>${esc(c.id + ' · ' + (c.cliente || ''))}</option>`).join('');
+/* IVA (1.13.4): se escribe UN valor y se dice cómo viene el IVA; la app calcula el valor antes de IVA y el IVA.
+   NO = no tiene IVA · INCL = el valor ya incluye el IVA · MAS = el IVA se suma al valor · MANUAL = se escribe el IVA */
+const tarifaG = () => Number(K.cfg.ivaTarifa) || 19;
+const ivaOpciones = () => { const t = tarifaG(); return [['NO', 'No tiene IVA'], ['INCL-' + t, `Ya incluye IVA del ${t} %`], ['INCL-5', 'Ya incluye IVA del 5 %'], ['MAS-' + t, `Más IVA del ${t} % (se suma)`], ['MAS-5', 'Más IVA del 5 % (se suma)'], ['MANUAL', 'Escribir el valor del IVA']]; };
+function calcIva(valor, modo, pct, ivaManual) {
+  valor = Number(valor) || 0; pct = Number(pct) || 0;
+  if (modo === 'INCL' && pct > 0) { const base = r2(valor / (1 + pct / 100)); return { base, iva: r2(valor - base) }; }
+  if (modo === 'MAS' && pct > 0) return { base: valor, iva: Math.round((valor * pct) / 100) };
+  if (modo === 'MANUAL') return { base: valor, iva: Number(ivaManual) || 0 };
+  return { base: valor, iva: 0 };
+}
+/* cómo se muestra un registro ya guardado: si se registró «con IVA incluido», el valor es el total; si no, la base */
+function ivaDe(d) {
+  if (d.ivaModo === 'INCL') return { sel: 'INCL-' + (d.ivaPct || tarifaG()), valor: r2((d.base || 0) + (d.iva || 0)) };
+  if (d.ivaModo === 'MAS') return { sel: 'MAS-' + (d.ivaPct || tarifaG()), valor: d.base || 0 };
+  if (!(d.iva > 0.5)) return { sel: 'NO', valor: d.base || 0 };
+  return { sel: 'MANUAL', valor: d.base || 0 };
+}
 const money = (k, v, l, extra = '') => `<label class="campo ${extra}"><span>${l}</span><input data-m="${k}" inputmode="decimal" value="${v ? miles(v) + (Math.round(v) !== v ? ',' + String(Math.round((v % 1) * 100)).padStart(2, '0') : '') : ''}" placeholder="$0"></label>`;
 function cuentaDefecto(socio) {
   const act = K.cuentas.filter((x) => x.activa !== false), yo = apellido(((HR.S || {}).user || {}).nombre || '');
@@ -693,7 +711,7 @@ function abrirDoc(d0) {
   if (!K.cuentas.length) { asegurarCuentas().then(() => abrirDoc(d0)).catch((err) => HR.toast(esc(err.message), 'err')); return; }
   const cats = ing ? catsI().map((c) => `<option${c === d.categoria ? ' selected' : ''}>${esc(c)}</option>`).join('')
     : Object.entries(GRUPOS).map(([g, l]) => `<optgroup label="${esc(l)}">${catsG().filter((x) => x[1] === g).map(([n]) => `<option${n === d.categoria ? ' selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('');
-  const T = terceros(d.clase);
+  const T = terceros(d.clase), IV0 = ivaDe(d);
   const md = abrirModal(`<div class="mh"><h3>${nuevo ? (ing ? 'Registrar ingreso' : 'Registrar gasto') : esc(d.id) + (d.anulado ? ' · anulado' : '')}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
     <div class="mb ct-form">${nuevo ? `<button type="button" class="ct-imp-atajo" data-x="a-importar">${ico('subir')}<span>¿Son varios ${ing ? 'ingresos' : 'gastos'}? <b>Descargue el formato de Excel e impórtelos todos a la vez</b></span></button>` : ''}
       <div class="ct-sopz" id="sop-z">${sopZona(d, null, ing)}</div>
@@ -706,7 +724,9 @@ function abrirDoc(d0) {
         <label class="campo w4"><span>Concepto</span><input data-k="concepto" value="${esc(d.concepto)}" placeholder="${ing ? 'Ej.: Inspección CCTV de 658 m de red' : 'Ej.: Gasolina para la inspección en La Aurora'}"></label>
         <label class="campo${ing ? ' w2' : ''}"><span>${ing ? 'No. de factura o cuenta de cobro' : 'No. de factura'}</span><input data-k="numero" value="${esc(d.numero)}"></label>
         ${!ing ? `<label class="campo"><span>Tipo de soporte</span><select data-k="tipoSoporte">${opt(SOP, d.tipoSoporte)}</select></label>` : ''}
-        ${money('base', d.base, 'Valor antes de IVA')}${money('iva', d.iva, `IVA <button type="button" class="lnk" data-x="iva">${K.cfg.ivaTarifa || 19}%</button>`)}
+        ${money('valor', IV0.valor, ing ? 'Valor de la factura' : 'Valor pagado o de la factura', 'w2')}
+        <label class="campo w2"><span>IVA</span><select data-k="ivaSel">${ivaOpciones().map(([v, l]) => `<option value="${v}"${v === IV0.sel ? ' selected' : ''}>${esc(l)}</option>`).join('')}${ivaOpciones().some(([v]) => v === IV0.sel) ? '' : `<option value="${esc(IV0.sel)}" selected>${esc(IV0.sel.replace('INCL-', 'Ya incluye IVA del ').replace('MAS-', 'Más IVA del '))} %</option>`}</select></label>
+        ${money('iva', IV0.sel === 'MANUAL' ? d.iva : 0, 'Valor del IVA', 'ct-ivam' + (IV0.sel === 'MANUAL' ? '' : ' hide'))}
       </div>
       <div class="ct-ret${(d.ret.fuente || d.ret.iva || d.ret.ica || d.ret.estampillas || d.ret.otras || d.otros) ? ' open' : ''}"><button type="button" class="ct-retb" data-x="ret">${ing ? 'Retenciones y descuentos que le hace el cliente' : 'Otros impuestos y retenciones'}</button>
         <div class="frm">${!ing ? money('otros', d.otros, 'Impoconsumo u otros impuestos') : ''}${money('r.fuente', d.ret.fuente, 'Retención en la fuente')}${money('r.iva', d.ret.iva, 'ReteIVA')}${money('r.ica', d.ret.ica, 'ReteICA')}
@@ -736,16 +756,20 @@ function abrirDoc(d0) {
       d.activo = grupoDe(d.categoria) === 'ACTIVO' ? { nombre: md.querySelector('[data-k="act.nombre"]').value, vida: Math.round(num(md.querySelector('[data-k="act.vida"]').value)) || 60 } : null;
       const s = md.querySelector('#sop-sin'); d.sinSoporte = !!(s && s.checked); const m = md.querySelector('#sop-mot'); d.motivoSin = m ? m.value : '';
     }
+    const [modo, pct] = String(d.ivaSel || 'NO').split('-'); delete d.ivaSel;
+    const c = calcIva(d.valor, modo, pct, d.iva); delete d.valor;
+    d.base = c.base; d.iva = c.iva; d.ivaModo = modo; d.ivaPct = Number(pct) || 0;
     d.otros = d.otros || 0;
     const r = d.ret; d.total = r2(d.base + d.iva + d.otros); d.retTotal = r2((r.fuente || 0) + (r.iva || 0) + (r.ica || 0) + (r.estampillas || 0) + (r.otras || 0)); d.neto = r2(d.total - d.retTotal);
     return d;
   };
-  const totales = () => { leer(); $('#ct-tot').innerHTML = `<span>Total <b>${pesos(d.total)}</b></span>${d.retTotal ? `<span>Retenciones <b>−${pesos(d.retTotal)}</b></span><span class="n">${ing ? 'Neto a recibir' : 'Neto a pagar'} <b>${pesos(d.neto)}</b></span>` : ''}`; };
+  const totales = () => { leer(); $('#ct-tot').innerHTML = `<span>Antes de IVA <b>${pesos(d.base)}</b></span><span>IVA <b>${pesos(d.iva)}</b></span>${d.otros ? `<span>Otros impuestos <b>${pesos(d.otros)}</b></span>` : ''}<span>Total <b>${pesos(d.total)}</b></span>${d.retTotal ? `<span>Retenciones <b>−${pesos(d.retTotal)}</b></span><span class="n">${ing ? 'Neto a recibir' : 'Neto a pagar'} <b>${pesos(d.neto)}</b></span>` : ''}`; };
   const forma = () => { md.querySelectorAll('[data-forma]').forEach((b) => b.classList.toggle('on', b.dataset.forma === st.forma)); const c = md.querySelector('#ct-fc'), v = md.querySelector('#ct-fv'); if (c) c.classList.toggle('hide', st.forma !== 'contado'); if (v) v.classList.toggle('hide', st.forma !== 'credito'); };
   totales(); forma();
   md.addEventListener('input', (e) => { if (e.target.matches('[data-m]')) totales(); if (e.target.matches('[data-k="fecha"]')) { const p = md.querySelector('[data-p="fecha"]'); if (p) p.value = e.target.value; } });
   md.addEventListener('change', (e) => {
     if (e.target.matches('[data-m]')) { const v = num(e.target.value); e.target.value = v ? miles(v) + (Math.round(v) !== v ? ',' + String(Math.round((v % 1) * 100)).padStart(2, '0') : '') : ''; totales(); }
+    if (e.target.matches('[data-k="ivaSel"]')) { md.querySelector('.ct-ivam').classList.toggle('hide', e.target.value !== 'MANUAL'); totales(); }
     if (e.target.matches('[data-k="categoria"]') && !ing) md.querySelector('#ct-act').classList.toggle('hide', grupoDe(e.target.value) !== 'ACTIVO');
     if (e.target.matches('[data-k="tercero"]')) { const t = T.find(([n]) => n === e.target.value); const nit = md.querySelector('[data-k="nit"]'); if (t && !nit.value) nit.value = t[1] || ''; }
     if (e.target.id === 'sop-file') {
@@ -761,7 +785,6 @@ function abrirDoc(d0) {
     if (x === 'cerrar') return cerrarModal();
     if (x === 'a-importar') { cerrarModal(); return importar(d.clase); }
     if (x === 'ret') { b.parentNode.classList.toggle('open'); return; }
-    if (x === 'iva') { const i = md.querySelector('[data-m="iva"]'); leer(); i.value = miles(Math.round((d.base * (K.cfg.ivaTarifa || 19)) / 100)); totales(); return; }
     if (x === 'sop-ver') return verSoporte(d.id);
     if (x === 'sop-otro') { md.querySelector('#sop-file').click(); return; }
     if (x === 'sop-quitar') { if (!(await confirmar('Quitar el soporte', 'El archivo se envía a la papelera de Drive.', 'Quitar', true))) { abrirDoc(d0); return; } try { const r = await HR.apiOk('contSoporteQuitar', { id: d.id }); const o = K.docs.find((y) => y.id === d.id); o.soporte = null; o.ver = r.ver; abrirDoc(o); pintar(); } catch (err) { HR.toast(esc(err.message), 'err'); } return; }
@@ -771,7 +794,15 @@ function abrirDoc(d0) {
     if (x === 'guardar') {
       leer();
       if (!d.tercero.trim()) return HR.toast(ing ? 'Escriba el cliente.' : 'Escriba el proveedor.', 'err');
-      if (!(d.base > 0)) return HR.toast('Escriba el valor antes de IVA.', 'err');
+      if (!(d.base > 0)) return HR.toast('Escriba el valor.', 'err');
+      if (!nuevo && d.pagado > d.neto + 1) {   // bajó el valor y ya había pagos: se ofrece ajustar el pago en vez de bloquear
+        const unico = (d.pagos || []).length === 1;
+        if (!unico) return HR.toast(`Los pagos registrados (${pesos(d.pagado)}) superan el nuevo neto (${pesos(d.neto)}). Quite primero el pago que sobra.`, 'err', 8000);
+        if (!(await confirmar('Ajustar el pago', `El pago registrado es de <b>${pesos(d.pagado)}</b> y el nuevo valor a pagar es <b>${pesos(d.neto)}</b>. ¿Ajusto el pago a ${pesos(d.neto)}?`, 'Ajustar y guardar'))) { abrirDoc(d0); return; }
+        try { const r = await HR.apiOk('contDoc', { doc: d, ajustarPago: true }); reemplazar(K.docs, r.doc); pintar(); HR.toast(`<b>${esc(r.doc.id)}</b> guardado y pago ajustado.`, 'ok'); }
+        catch (err) { HR.toast(esc(err.message), 'err'); abrirDoc(d0); }
+        return;
+      }
       if (!ing && nuevo && !st.archivo && !d.sinSoporte) return HR.toast('Cargue la foto o el PDF del soporte, o marque «Registrar sin soporte».', 'err');
       const q = { doc: Object.assign({}, d, { vence: nuevo && st.forma === 'contado' ? '' : d.vence }) };
       if (nuevo && st.forma === 'contado') q.pagoInicial = { fecha: md.querySelector('[data-p="fecha"]').value || d.fecha, cuenta: md.querySelector('[data-p="cuenta"]').value, valor: d.neto };
@@ -948,18 +979,20 @@ async function cuentasBase() {
       todo en un solo envío; el servidor vuelve a validar y, si una fila falla, no guarda ninguna. */
 const COLS = {
   GASTO: [['fecha', 'Fecha', 'fecha', 1], ['tercero', 'Proveedor', 'txt', 1], ['nit', 'NIT o cédula', 'txt'], ['categoria', 'Categoría', 'cat', 1], ['concepto', 'Concepto', 'txt'],
-    ['numero', 'No. factura', 'txt'], ['tipoSoporte', 'Tipo de soporte', 'sop'], ['base', 'Valor antes de IVA', 'num', 1], ['iva', 'IVA', 'num'], ['otros', 'Otros impuestos', 'num'],
+    ['numero', 'No. factura', 'txt'], ['tipoSoporte', 'Tipo de soporte', 'sop'], ['valor', 'Valor', 'num', 1], ['ivaModo', 'IVA', 'iva'], ['ivaValor', 'Valor del IVA', 'num'], ['otros', 'Otros impuestos', 'num'],
     ['r.fuente', 'Retención en la fuente', 'num'], ['r.iva', 'ReteIVA', 'num'], ['r.ica', 'ReteICA', 'num'], ['r.otras', 'Otras deducciones', 'num'],
     ['cuenta', 'Pagado desde (cuenta)', 'cuenta'], ['fechaPago', 'Fecha de pago', 'fecha'], ['vence', 'Vence', 'fecha'], ['cotId', 'Cotización', 'cot'], ['motivoSin', 'Sin soporte (motivo)', 'txt'], ['nota', 'Notas', 'txt']],
   INGRESO: [['fecha', 'Fecha', 'fecha', 1], ['tercero', 'Cliente', 'txt', 1], ['nit', 'NIT o cédula', 'txt'], ['categoria', 'Categoría', 'cat', 1], ['concepto', 'Concepto', 'txt'],
-    ['numero', 'No. factura o cuenta de cobro', 'txt'], ['base', 'Valor antes de IVA', 'num', 1], ['iva', 'IVA', 'num'],
+    ['numero', 'No. factura o cuenta de cobro', 'txt'], ['valor', 'Valor', 'num', 1], ['ivaModo', 'IVA', 'iva'], ['ivaValor', 'Valor del IVA', 'num'],
     ['r.fuente', 'Retención en la fuente', 'num'], ['r.iva', 'ReteIVA', 'num'], ['r.ica', 'ReteICA', 'num'], ['r.estampillas', 'Estampillas', 'num'], ['r.otras', 'Otras deducciones', 'num'],
     ['cuenta', 'Recibido en (cuenta)', 'cuenta'], ['fechaPago', 'Fecha de pago', 'fecha'], ['vence', 'Vence', 'fecha'], ['cotId', 'Cotización', 'cot'], ['nota', 'Notas', 'txt']]
 };
 const AYUDA_COL = {
   fecha: 'Fecha del documento, dd/mm/aaaa.', tercero: 'Nombre como aparece en la factura.', nit: 'Opcional.', categoria: 'Una de la lista (hoja «Listas»).',
   concepto: 'Qué se compró o qué se cobró.', numero: 'Número de la factura o del documento.', tipoSoporte: 'Uno de la lista. Vacío = factura electrónica.',
-  base: 'Valor antes de IVA, en pesos, sin signos.', iva: 'Valor del IVA en pesos (o escriba 19% para calcularlo).', otros: 'Impoconsumo u otros impuestos.',
+  valor: 'El valor de la factura o lo que se pagó, en pesos y sin signos. Si ya trae el IVA, elija «Ya incluye IVA…» en la columna IVA.',
+  ivaModo: 'Elija de la lista: No tiene IVA · Ya incluye IVA del 19 % (o 5 %) · Más IVA del 19 % (o 5 %), que se suma · Escribir el valor del IVA. Vacío = no tiene IVA.',
+  ivaValor: 'Solo si en IVA eligió «Escribir el valor del IVA»: el IVA en pesos.', otros: 'Impoconsumo u otros impuestos.',
   'r.fuente': 'Retención en la fuente.', 'r.iva': 'ReteIVA.', 'r.ica': 'ReteICA.', 'r.estampillas': 'Estampillas que descuenta la entidad.', 'r.otras': 'Otros descuentos.',
   cuenta: 'Nombre de la cuenta (hoja «Listas»). Vacío = queda pendiente de pago.', fechaPago: 'Vacío = la misma fecha del documento.', vence: 'Fecha de vencimiento, si queda pendiente.',
   cotId: 'Código de la cotización (COT-AAAA-NNN), si es de un trabajo.', motivoSin: 'Si no hay soporte, escriba el motivo. El soporte se carga después desde la app.', nota: 'Opcional.'
@@ -984,19 +1017,21 @@ async function descargarFormato(clase) {
     ws['!ref'] = 'A1:' + nCol(C.length - 1) + '501';
     X.utils.book_append_sheet(wb, ws, nombreClase(clase));
     // listas
-    const largo = Math.max(cats.length, cuentas.length, sops.length, cots.length, 1);
-    const L = [['Categorías', 'Cuentas', 'Tipos de soporte', 'Cotizaciones']];
-    for (let i = 0; i < largo; i++) L.push([cats[i] || '', cuentas[i] || '', ing ? '' : sops[i] || '', cots[i] || '']);
-    const wl = X.utils.aoa_to_sheet(L); wl['!cols'] = [{ wch: 44 }, { wch: 36 }, { wch: 40 }, { wch: 16 }];
+    const ivas = ivaOpciones().map((o) => o[1]);
+    const largo = Math.max(cats.length, cuentas.length, sops.length, cots.length, ivas.length, 1);
+    const L = [['Categorías', 'Cuentas', 'Tipos de soporte', 'Cotizaciones', 'IVA']];
+    for (let i = 0; i < largo; i++) L.push([cats[i] || '', cuentas[i] || '', ing ? '' : sops[i] || '', cots[i] || '', ivas[i] || '']);
+    const wl = X.utils.aoa_to_sheet(L); wl['!cols'] = [{ wch: 44 }, { wch: 36 }, { wch: 40 }, { wch: 16 }, { wch: 32 }];
     X.utils.book_append_sheet(wb, wl, 'Listas');
     // instrucciones con un ejemplo
-    const ej = ing ? { fecha: '05/12/2026', tercero: 'Conjunto Residencial Ejemplo', nit: '900123456-7', categoria: 'Inspección CCTV', concepto: 'Inspección CCTV de 658 m de red', numero: 'FE-001', base: 9343600, 'r.fuente': 373744, cuenta: cuentas[0] || '', fechaPago: '', vence: '04/01/2027' }
-      : { fecha: '05/12/2026', tercero: 'Estación de servicio', categoria: 'Transporte y combustible', concepto: 'Gasolina para la inspección', base: 120000, cuenta: cuentas.find((c) => /bolsillo/i.test(c)) || cuentas[0] || '', fechaPago: '05/12/2026' };
+    const ej = ing ? { fecha: '05/12/2026', tercero: 'Conjunto Residencial Ejemplo', nit: '900123456-7', categoria: 'Inspección CCTV', concepto: 'Inspección CCTV de 658 m de red', numero: 'FE-001', valor: 9343600, ivaModo: 'No tiene IVA', 'r.fuente': 373744, cuenta: cuentas[0] || '', fechaPago: '', vence: '04/01/2027' }
+      : { fecha: '05/12/2026', tercero: 'Estación de servicio', categoria: 'Transporte y combustible', concepto: 'Gasolina para la inspección', valor: 120000, ivaModo: 'Ya incluye IVA del ' + tarifaG() + ' %', cuenta: cuentas.find((c) => /bolsillo/i.test(c)) || cuentas[0] || '', fechaPago: '05/12/2026' };
     const I = [['Cómo diligenciar el formato de ' + nombreClase(clase).toLowerCase() + ' de HYDRO-ROV'], [],
       ['1. Escriba un registro por fila en la hoja «' + nombreClase(clase) + '», desde la fila 2. Las columnas con * son obligatorias.'],
       ['2. Categoría, cuenta, tipo de soporte y cotización tienen lista desplegable (vienen de la hoja «Listas»).'],
       ['3. Si escribe la cuenta, el registro queda pagado por el valor neto en esa fecha de pago. Si la deja vacía, queda pendiente.'],
       ['4. Valores en pesos, sin el signo $. Fechas en formato dd/mm/aaaa.'],
+      ['   IVA: en «Valor» escriba lo que dice la factura y en «IVA» diga cómo viene: si el valor ya trae el IVA, elija «Ya incluye IVA del 19 %»; si el IVA va aparte, «Más IVA del 19 %»; si no tiene, «No tiene IVA».'],
       ['5. Guarde el archivo y cárguelo en la app (Contabilidad → ' + nombreClase(clase) + ' → Importar desde Excel). La app le muestra cada fila antes de guardar.'],
       ['6. Las fotos o PDF de los soportes se cargan después, abriendo cada registro en la app.'], [],
       ['Columna', 'Qué escribir', 'Ejemplo'], ...C.map((c) => [c[1] + (c[3] ? ' *' : ''), AYUDA_COL[c[0]] || '', ej[c[0]] == null ? '' : ej[c[0]]])];
@@ -1007,7 +1042,7 @@ async function descargarFormato(clase) {
     const zip = await window.JSZip.loadAsync(data), ruta = 'xl/worksheets/sheet1.xml';
     let xml = await zip.file(ruta).async('string');
     const fin = (n) => (n > 0 ? n + 1 : 2);
-    const listas = { cat: `Listas!$A$2:$A$${fin(cats.length)}`, cuenta: `Listas!$B$2:$B$${fin(cuentas.length)}`, sop: `Listas!$C$2:$C$${fin(sops.length)}`, cot: `Listas!$D$2:$D$${fin(cots.length)}` };
+    const listas = { cat: `Listas!$A$2:$A$${fin(cats.length)}`, cuenta: `Listas!$B$2:$B$${fin(cuentas.length)}`, sop: `Listas!$C$2:$C$${fin(sops.length)}`, cot: `Listas!$D$2:$D$${fin(cots.length)}`, iva: `Listas!$E$2:$E$${fin(ivas.length)}` };
     const dv = C.map((c, i) => {
       const col = nCol(i), rg = `${col}2:${col}501`;
       if (listas[c[2]] && !(c[2] === 'sop' && ing)) return `<dataValidation type="list" allowBlank="1" showErrorMessage="${c[2] === 'cot' ? 0 : 1}" errorTitle="Valor no válido" error="Elija un valor de la lista." sqref="${rg}"><formula1>${listas[c[2]]}</formula1></dataValidation>`;
@@ -1037,6 +1072,16 @@ function fechaDe(v, X) {
   return null;
 }
 const clave = (s) => sinTilde(s).replace(/[*()]/g, '').replace(/\s+/g, ' ').trim();
+/* «IVA» del Excel → [modo, %]. Acepta las opciones de la lista y formas cortas: «no», «incluido 19», «19%» (= se suma), «manual» */
+function leerIva(t) {
+  const k = clave(String(t == null ? '' : t)).replace(/%/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!k || /^(no|no tiene|no tiene iva|sin iva|exento|excluido|0)$/.test(k)) return ['NO', 0];
+  const p = Number((k.match(/(\d+(?:[.,]\d+)?)/) || [])[1]?.replace(',', '.')) || tarifaG();
+  if (/inclu/.test(k)) return ['INCL', p];
+  if (/^mas|se suma|aparte|^\d+(?:[.,]\d+)?$/.test(k)) return ['MAS', p];
+  if (/escrib|manual|valor del iva/.test(k)) return ['MANUAL', 0];
+  return null;
+}
 async function leerArchivo(file, clase) {
   await cargarXLSX();
   const X = window.XLSX, wb = X.read(await file.arrayBuffer(), { type: 'array' });
@@ -1045,8 +1090,9 @@ async function leerArchivo(file, clase) {
   const filas = X.utils.sheet_to_json(hoja, { header: 1, raw: true, defval: '' });
   const C = COLS[clase], hi = filas.findIndex((f) => f.some((c) => clave(c) === 'fecha'));
   if (hi < 0) throw new Error('No encontré la fila de encabezados (con la columna «Fecha»). Use el formato descargado.');
-  const pos = {}; filas[hi].forEach((h, i) => { const k = clave(h); const c = C.find((x) => clave(x[1]) === k); if (c) pos[c[0]] = i; });
-  const faltan = C.filter((c) => c[3] && pos[c[0]] == null).map((c) => c[1]);
+  const pos = {}; filas[hi].forEach((h, i) => { const k = clave(h); const c = C.find((x) => clave(x[1]) === k); if (c) pos[c[0]] = i; else if (k === 'valor antes de iva') pos.base = i; else if (k === 'iva' && pos.ivaModo == null) pos.ivaModo = i; });
+  if (pos.valor == null && pos.base != null) { pos.iva = pos.ivaModo; delete pos.ivaModo; }   // formato anterior
+  const faltan = C.filter((c) => c[3] && pos[c[0]] == null && !(c[0] === 'valor' && pos.base != null)).map((c) => c[1]);
   if (faltan.length) throw new Error('Faltan columnas obligatorias: ' + faltan.join(', ') + '. Use el formato descargado.');
   const cats = (clase === 'INGRESO' ? catsI() : catsG().map((c) => c[0])), sopK = Object.entries(SOP);
   const out = [];
@@ -1061,8 +1107,17 @@ async function leerArchivo(file, clase) {
     const ct = String(v('categoria')).trim(), cm = cats.find((c) => clave(c) === clave(ct));
     if (!ct) err.push('falta la categoría'); else if (!cm) err.push(`categoría «${ct}» no está en la lista`); d.categoria = cm || ct;
     const n = (k) => { const x = v(k); if (typeof x === 'number') return x; const t = String(x).trim(); if (!t) return 0; if (/%$/.test(t)) return null; return num(t); };
-    d.base = n('base'); if (!(d.base > 0)) err.push('falta el valor antes de IVA');
-    const ivaT = String(v('iva')).trim(); d.iva = /%$/.test(ivaT) ? Math.round((d.base * num(ivaT)) / 100) : n('iva') || 0;
+    if (pos.valor != null) {
+      const val = n('valor'); if (!(val > 0)) err.push('falta el valor');
+      const im = leerIva(v('ivaModo'));
+      if (!im) err.push(`IVA «${String(v('ivaModo')).trim()}» no es una opción de la lista`);
+      const c = calcIva(val, im ? im[0] : 'NO', im ? im[1] : 0, n('ivaValor'));
+      if (im && im[0] === 'MANUAL' && !(n('ivaValor') > 0)) err.push('eligió escribir el IVA pero falta «Valor del IVA»');
+      d.base = c.base; d.iva = c.iva; d.ivaModo = im ? im[0] : 'NO'; d.ivaPct = im ? im[1] : 0;
+    } else {   // formato anterior (columnas «Valor antes de IVA» e «IVA»)
+      d.base = n('base'); if (!(d.base > 0)) err.push('falta el valor antes de IVA');
+      const ivaT = String(v('iva')).trim(); d.iva = /%$/.test(ivaT) ? Math.round((d.base * num(ivaT)) / 100) : n('iva') || 0;
+    }
     d.otros = n('otros') || 0;
     ['fuente', 'iva', 'ica', 'estampillas', 'otras'].forEach((k) => { d.ret[k] = n('r.' + k) || 0; });
     if ([d.base, d.iva, d.otros, ...Object.values(d.ret)].some((x) => x < 0)) err.push('hay valores negativos');

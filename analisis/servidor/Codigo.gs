@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.13.1 (2026-11-29)';
+var VERSION = '1.13.4 (2026-11-30)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -1635,6 +1635,8 @@ function contDocLimpio_(v) {
     clase: clase, fecha: f, vence: fechaOk_(v.vence) || '', numero: txt_(v.numero, 40), tercero: txt_(v.tercero, 160), nit: txt_(v.nit, 30),
     categoria: txt_(v.categoria, 80), concepto: txt_(v.concepto, 500), cotId: /^COT-\d{4}-\d{3,4}$/.test(String(v.cotId || '')) ? v.cotId : '',
     base: plata_(v.base, 0), iva: plata_(v.iva, 0), otros: plata_(v.otros, 0),
+    ivaModo: ['NO', 'INCL', 'MAS', 'MANUAL'].indexOf(v.ivaModo) >= 0 ? v.ivaModo : '',   // cómo se registró el IVA (1.13.4)
+    ivaPct: Math.max(0, Math.min(100, Number(v.ivaPct) || 0)),
     ret: { fuente: plata_(r.fuente, 0), iva: plata_(r.iva, 0), ica: plata_(r.ica, 0), estampillas: plata_(r.estampillas, 0), otras: plata_(r.otras, 0) },
     tipoSoporte: SOP_TIPOS.indexOf(v.tipoSoporte) >= 0 ? v.tipoSoporte : (clase === 'GASTO' ? 'FACTURA_ELECTRONICA' : 'FACTURA_ELECTRONICA'),
     sinSoporte: !!v.sinSoporte, motivoSin: txt_(v.motivoSin, 200), deducible: v.deducible !== false, nota: txt_(v.nota, 1000),
@@ -1659,6 +1661,10 @@ function contDocGuardar_(ses, q) {
       if (prev.clase !== d.clase) throw Falla_('No se puede cambiar el tipo de un registro guardado.');
       Object.keys(d).forEach(function (k) { prev[k] = d[k]; });
       contTotales_(prev);
+      if (q.ajustarPago && prev.pagado > prev.neto + 1 && prev.pagos.length === 1 && !prev.anulado) {   // se corrigió el valor: el único pago pasa a ser el nuevo neto
+        auditar_(ses.email, 'cont_pago_ajustado', prev.id + ' ' + prev.pagos[0].valor + ' → ' + prev.neto);
+        prev.pagos[0].valor = prev.neto; contTotales_(prev);
+      }
       if (prev.pagado > prev.neto + 1 && !prev.anulado) throw Falla_('Los pagos registrados (' + prev.pagado + ') superan el nuevo neto (' + prev.neto + '). Quite primero el pago que sobra.');
       d = prev;
     } else {
