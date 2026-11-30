@@ -944,3 +944,14 @@ body.es-conta #side>*:not([data-v="contabilidad"]):not([data-v="cuenta"]):not([d
 body.es-conta #side a[data-v="contabilidad"]{display:flex!important}
 .rol.CONTABLE{color:var(--warn);border-color:var(--warn)}
 button.chip[disabled]{opacity:.45;pointer-events:none}
+
+/* 1.12 · agenda: reprogramación e historial */
+.ev-repro{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 4px}.ev-repro .ayuda-c{margin:0;flex:1;min-width:200px}
+.ev-hist{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-top:14px}
+.ev-hist .lb{font-size:12px;color:var(--mut);margin-bottom:6px}
+.ev-h{display:flex;flex-wrap:wrap;gap:2px 10px;padding:6px 0;border-top:1px solid var(--line);font-size:12.5px}.ev-h:first-of-type{border-top:0}
+.ev-h b{font-weight:600;text-decoration:line-through;text-decoration-color:var(--mut2)}.ev-h span{color:var(--mut)}
+.ag-rep{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:99px;font-size:11px;font-weight:600;background:rgba(251,191,36,.16);color:#fbd36b}
+body.light .ag-rep{color:#92400e}
+.ub-it small{display:block;font-size:11px;color:var(--mut2);margin-top:2px}
+.ev-sat{height:32px;padding:0 12px;border-radius:8px;border:0;background:#fff;color:#0A2A4A;font:600 12.5px/1 inherit;font-family:inherit;box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer}

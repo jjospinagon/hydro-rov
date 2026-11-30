@@ -10,17 +10,17 @@
   "lang": "es-CO",
   "icons": [
     {
-      "src": "icono-192.png",
+      "src": "icono-192.png?v=2",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "icono-512.png",
+      "src": "icono-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png"
     },
     {
-      "src": "icono-maskable-512.png",
+      "src": "icono-maskable-512.png?v=2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -28,12 +28,23 @@
   ],
   "shortcuts": [
     {
+      "name": "Contabilidad",
+      "short_name": "Contabilidad",
+      "url": "./#contabilidad",
+      "icons": [
+        {
+          "src": "icono-192.png?v=2",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
       "name": "Agenda",
       "short_name": "Agenda",
       "url": "./#agenda",
       "icons": [
         {
-          "src": "icono-192.png",
+          "src": "icono-192.png?v=2",
           "sizes": "192x192"
         }
       ]
@@ -44,7 +55,7 @@
       "url": "./#cotizaciones",
       "icons": [
         {
-          "src": "icono-192.png",
+          "src": "icono-192.png?v=2",
           "sizes": "192x192"
         }
       ]
@@ -55,7 +66,7 @@
       "url": "./#informes",
       "icons": [
         {
-          "src": "icono-192.png",
+          "src": "icono-192.png?v=2",
           "sizes": "192x192"
         }
       ]

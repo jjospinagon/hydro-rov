@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.11.1 (2026-11-29)';
+var VERSION = '1.12.0 (2026-11-29)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -122,6 +122,7 @@ function despachar_(q) {
     case 'pushProbar': return pushProbar_(ses);
     case 'agendaGuardar': puede_(ses, 'editar'); return agendaGuardar_(ses, q);
     case 'agendaEliminar': puede_(ses, 'editar'); return agendaEliminar_(ses, q);
+    case 'geocodificar': return geocodificar_(q);
     case 'contDatos': contNivel_(ses); return contDatos_(ses);
     case 'contCuenta': contNivel_(ses); return contCuentaGuardar_(ses, q);
     case 'contCuentaEliminar': contNivel_(ses); return contCuentaEliminar_(ses, q);
@@ -1180,6 +1181,11 @@ function agendaGuardar_(ses, q) {
     if (prev) {
       if (prev.ver && v.ver !== prev.ver && !q.forzar) return { ok: false, codigo: 'CONFLICTO', error: 'Otra persona (' + prev.actPor + ') modificó este evento. Recargue la agenda.' };
       antes = JSON.parse(JSON.stringify(prev));
+      /* reprogramación: la fecha anterior queda en el historial del evento (1.12.0) */
+      if (prev.inicio !== ev.inicio || prev.fin !== ev.fin || (prev.hora || '') !== ev.hora || (prev.horaFin || '') !== ev.horaFin) {
+        prev.historial = (Array.isArray(prev.historial) ? prev.historial : []).concat([{ inicio: prev.inicio, fin: prev.fin, hora: prev.hora || '', horaFin: prev.horaFin || '',
+          estado: prev.estado, motivo: txt_(q.motivo, 300), por: ses.email, t: ahora_() }]).slice(-30);
+      }
       Object.keys(ev).forEach(function (k) { prev[k] = ev[k]; });
       ev = prev;
     } else {
@@ -1209,9 +1215,36 @@ function avisoAgenda_(ev, antes, ses) {
   var base = { sec: 'agenda', url: '#agenda', ref: ev.id };
   if (!antes) return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' agendada: ' + (ev.cliente || ev.titulo), cu: cuandoTxt_(ev) + (ev.lugar ? ' · ' + ev.lugar : '') + ' — por ' + nombre });
   if (antes.estado !== ev.estado && ev.estado === 'CANCELADO') return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' cancelada: ' + (ev.cliente || ev.titulo), cu: cuandoTxt_(antes) + ' — por ' + nombre });
-  if (antes.inicio !== ev.inicio || antes.fin !== ev.fin || antes.hora !== ev.hora) return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' reprogramada: ' + (ev.cliente || ev.titulo), cu: 'Antes ' + cuandoTxt_(antes) + ' → ahora ' + cuandoTxt_(ev) + ' — por ' + nombre });
+  if (antes.inicio !== ev.inicio || antes.fin !== ev.fin || antes.hora !== ev.hora) { var h = ev.historial || [], mot = h.length ? h[h.length - 1].motivo : '';
+    return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' reprogramada: ' + (ev.cliente || ev.titulo), cu: 'Antes ' + cuandoTxt_(antes) + ' → ahora ' + cuandoTxt_(ev) + (mot ? ' (' + mot + ')' : '') + ' — por ' + nombre }); }
   if (antes.estado !== ev.estado && ev.estado === 'CONFIRMADO') return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' confirmada: ' + (ev.cliente || ev.titulo), cu: cuandoTxt_(ev) + ' — por ' + nombre });
   return null;
+}
+/* búsqueda de direcciones con el geocodificador de Google (servicio Maps de Apps Script: no requiere llave ni facturación),
+   con preferencia por el Eje Cafetero y Colombia. Se cachea 6 horas por consulta. */
+function geocodificar_(q) {
+  var t = txt_(q.q, 200);
+  if (t.length < 3) return { ok: true, resultados: [] };
+  var ck = 'geo_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, t.toLowerCase(), Utilities.Charset.UTF_8)).slice(0, 22);
+  var c = CacheService.getScriptCache(), hit = c.get(ck);
+  if (hit) return { ok: true, resultados: JSON.parse(hit), cache: true };
+  var g = Maps.newGeocoder().setLanguage('es').setRegion('co').setBounds(3.9, -76.5, 5.7, -75.1), vistos = {}, out = [];
+  var agregar = function (r) {
+    (r && r.results || []).forEach(function (x) {
+      if (!x.geometry || !x.geometry.location) return;
+      var k = x.place_id || x.formatted_address; if (vistos[k]) return; vistos[k] = 1;
+      var comp = (x.address_components || []).filter(function (a) { return a.types.indexOf('country') >= 0; })[0];
+      if (comp && comp.short_name !== 'CO') return;
+      out.push({ nombre: x.formatted_address, lat: x.geometry.location.lat, lng: x.geometry.location.lng, tipo: (x.types || [])[0] || '', exacto: x.geometry.location_type === 'ROOFTOP' });
+    });
+  };
+  try {
+    agregar(g.geocode(t));
+    if (out.length < 3 && !/colombia/i.test(t)) agregar(g.geocode(t + (/(armenia|quind|calarc|montenegro|circasia|tebaida|pereira|manizales|cali|bogot)/i.test(t) ? ', Colombia' : ', Quindío, Colombia')));
+  } catch (err) { return { ok: false, error: 'El buscador de Google no respondió: ' + String(err.message || err).slice(0, 120) }; }
+  out = out.slice(0, 6);
+  try { c.put(ck, JSON.stringify(out), 21600); } catch (x) { /* sin caché */ }
+  return { ok: true, resultados: out };
 }
 function agendaEliminar_(ses, q) {
   var id = String(q.id || '');
@@ -1602,9 +1635,16 @@ function contCfg_(ses, q) {
 }
 
 /* soportes en Drive: Contabilidad/AAAA/MM - Mes */
-function carpetaCont_(fecha) {
-  var y = String(fecha).slice(0, 4), m = Number(String(fecha).slice(5, 7));
-  return hija_(hija_(hija_(raiz_(), 'Contabilidad'), y), ('0' + m).slice(-2) + ' - ' + MESES_[m - 1]);
+/* raíz de contabilidad: «HYDRO - ROV/02 Contabilidad» si ya se organizó el Drive (crearCarpetasHydroRov), si no la carpeta de la app */
+function contRaiz_() {
+  var id = props_().getProperty('CONT_RAIZ_ID');
+  if (id) { try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* se usa la de la app */ } }
+  return hija_(raiz_(), 'Contabilidad');
+}
+function carpetaCont_(d) {
+  var y = String(d.fecha).slice(0, 4), m = Number(String(d.fecha).slice(5, 7));
+  var sub = d.clase === 'INGRESO' ? 'Ingresos' : d.clase === 'GASTO' ? 'Gastos' : 'Movimientos';
+  return hija_(hija_(hija_(contRaiz_(), sub), y), ('0' + m).slice(-2) + ' - ' + MESES_[m - 1]);
 }
 function contSoporte_(ses, q) {
   var b = bytesDe_(q.b64);
@@ -1618,7 +1658,7 @@ function contSoporte_(ses, q) {
     if (d.soporte && d.soporte.fileId) { try { DriveApp.getFileById(d.soporte.fileId).setTrashed(true); } catch (x) { /* ya no estaba */ } }
     var ext = mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg';
     var nombre = (d.id + ' · ' + (d.tercero || d.concepto || d.tipo || '') + ' · ' + d.fecha).replace(/[\\/:*?"<>|]/g, '-').slice(0, 140) + ext;
-    var f = carpetaCont_(d.fecha).createFile(Utilities.newBlob(b, mime, nombre));
+    var f = carpetaCont_(d).createFile(Utilities.newBlob(b, mime, nombre));
     f.setDescription('Soporte de ' + d.id + ' — ' + (d.concepto || d.categoria || '') + ' — cargado por ' + ses.email);
     d.soporte = { fileId: f.getId(), url: f.getUrl(), nombre: nombre, mime: mime, bytes: b.length, t: ahora_() };
     d.sinSoporte = false; d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
@@ -1651,13 +1691,53 @@ function contExport_(ses, q) {
   if (b.length > CFG.MAX_EXPORT) throw Falla_('El archivo supera 36 MB.');
   if (!empiezaCon_(b, [0x50, 0x4B])) throw Falla_('Formato de exportación no válido.');
   var nombre = (txt_(q.nombre, 160).replace(/\.xlsx$/i, '').replace(/[\\/:*?"<>|]/g, '-') || 'Contabilidad') + '.xlsx';
-  var carpeta = hija_(hija_(raiz_(), 'Contabilidad'), 'Exportes para el contador'), prev = carpeta.getFilesByName(nombre);
+  var carpeta = hija_(contRaiz_(), 'Exportes para el contador'), prev = carpeta.getFilesByName(nombre);
   while (prev.hasNext()) prev.next().setTrashed(true);
   var f = carpeta.createFile(Utilities.newBlob(b, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', nombre));
   auditar_(ses.email, 'cont_export', nombre);
   return { ok: true, url: f.getUrl(), nombre: nombre };
 }
-function contCarpeta_() { return { ok: true, url: hija_(raiz_(), 'Contabilidad').getUrl() }; }
+function contCarpeta_() { return { ok: true, url: contRaiz_().getUrl() }; }
+
+/* ============================================================ organización del Drive de la empresa (1.11.2)
+   Ejecutar UNA vez desde el editor: crea las subcarpetas de soportes dentro de la carpeta «HYDRO - ROV» del Drive,
+   deja la app guardando los soportes de contabilidad en «02 Contabilidad» y mueve allí los que ya existían.
+   No borra nada; si una carpeta ya existe, la reutiliza. */
+var HR_DRIVE_ID = '1TleVlbGveAH7gVrFf2M4IduPUhtybqCC';
+var HR_CARPETAS = [
+  ['01 Legal y societario', ['Constitución y estatutos', 'Certificados de Cámara de Comercio', 'RUT', 'Actas de asamblea', 'Acuerdo de accionistas', 'Poderes y documentos de identidad']],
+  ['02 Contabilidad', ['Gastos', 'Ingresos', 'Movimientos', 'Extractos bancarios', 'Estados financieros', 'Exportes para el contador']],
+  ['03 Impuestos', ['Régimen Simple', 'Facturación electrónica DIAN', 'ICA y estampillas', 'Certificados de retención', 'Información exógena']],
+  ['04 Contratación y clientes', ['RUP', 'Propuestas y licitaciones', 'Contratos y órdenes de servicio', 'Actas de inicio, recibo y liquidación', 'Certificados de experiencia', 'Pólizas y garantías']],
+  ['05 Equipos y activos', ['Facturas de compra', 'Manuales y garantías', 'Mantenimientos y calibraciones', 'Fotografías de los equipos']],
+  ['06 Personal y SST', ['Contratos de trabajo y de servicios', 'Seguridad social (PILA)', 'ARL y SG-SST', 'Hojas de vida y certificados']],
+  ['07 Marca y comercial', ['Marca y registro SIC', 'Brochure y presentaciones', 'Página web y dominio', 'Redes sociales']],
+  ['08 Bancos y seguros', ['Cuentas bancarias', 'Seguros', 'Créditos y préstamos']]
+];
+function crearCarpetasHydroRov(idCarpeta) {
+  var base = DriveApp.getFolderById(typeof idCarpeta === 'string' ? idCarpeta : HR_DRIVE_ID), creadas = 0;
+  var hijaContando = function (padre, nombre) { var it = padre.getFoldersByName(nombre); if (it.hasNext()) return it.next(); creadas++; return padre.createFolder(nombre); };
+  var conta = null;
+  HR_CARPETAS.forEach(function (g) {
+    var c = hijaContando(base, g[0]);
+    g[1].forEach(function (n) { hijaContando(c, n); });
+    if (g[0] === '02 Contabilidad') conta = c;
+  });
+  props_().setProperty('CONT_RAIZ_ID', conta.getId());
+  // mover los soportes y exportes que la app ya había guardado en la carpeta anterior
+  var C = leerCont_(), movidos = 0, mover = function (d) {
+    if (!d.soporte || !d.soporte.fileId) return;
+    try { var f = DriveApp.getFileById(d.soporte.fileId); if (!f.isTrashed()) { f.moveTo(carpetaCont_(d)); movidos++; } } catch (e) { /* ya no estaba */ }
+  };
+  C.docs.forEach(mover); C.movs.forEach(mover);
+  var vieja = raiz_().getFoldersByName('Contabilidad');
+  if (vieja.hasNext()) {
+    var v = vieja.next(), ex = v.getFoldersByName('Exportes para el contador');
+    if (ex.hasNext()) { var fs = ex.next().getFiles(), dest = hija_(conta, 'Exportes para el contador'); while (fs.hasNext()) { fs.next().moveTo(dest); movidos++; } }
+  }
+  console.log('Carpetas nuevas: ' + creadas + ' · archivos movidos: ' + movidos + ' · soportes de la app en: ' + conta.getUrl());
+  return { creadas: creadas, movidos: movidos, url: conta.getUrl() };
+}
 
 /* ============================================================ avisos y notificaciones push (1.9.0)
    Avisos por usuario en _sistema/_avisos.json (campana de la app y contador del ícono). Cada aviso nuevo dispara un

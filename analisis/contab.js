@@ -146,7 +146,8 @@ async function contab() {
   const V = $('#v-contabilidad');
   V.innerHTML = `<div class="cab"><div><h1 class="t">Contabilidad</h1><p>Ingresos, gastos, cuentas, cartera y resultados de HYDRO-ROV. Solo la ven los socios y quien lleva la contabilidad.</p></div>
       <div class="cab-acc"><button class="btn pri" data-ct="gasto">${ico('mas')}Registrar gasto</button><button class="btn" data-ct="ingreso">${ico('mas')}Registrar ingreso</button>
-      <button class="btn" data-ct="exportar" title="Excel con ingresos, gastos, pagos, movimientos y saldos">${ico('descarga')}Exportar para el contador</button></div></div>
+      <button class="btn" data-ct="exportar" title="Excel con ingresos, gastos, pagos, movimientos y saldos">${ico('descarga')}Exportar para el contador</button>
+      <button class="btn" data-ct="drive" title="Carpeta de Drive con los soportes">${ico('drive')}Soportes en Drive</button></div></div>
     <div class="tabs ct-tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab${K.tab === k ? ' on' : ''}" data-tab="${k}" role="tab">${l}</button>`).join('')}</div>
     <div class="tools ct-per" id="ct-per"></div>
     <div id="ct-cuerpo"><div class="vacio"><div class="spin" style="margin:0 auto"></div></div></div>`;
@@ -466,7 +467,7 @@ function abrirDoc(d0) {
   const T = terceros(d.clase);
   const md = abrirModal(`<div class="mh"><h3>${nuevo ? (ing ? 'Registrar ingreso' : 'Registrar gasto') : esc(d.id) + (d.anulado ? ' · anulado' : '')}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
     <div class="mb ct-form">
-      ${!ing ? `<div class="ct-sopz" id="sop-z">${sopZona(d)}</div>` : ''}
+      <div class="ct-sopz" id="sop-z">${sopZona(d, null, ing)}</div>
       <div class="frm">
         <label class="campo"><span>Fecha</span><input type="date" data-k="fecha" value="${esc(d.fecha)}"></label>
         <label class="campo w2"><span>${ing ? 'Cliente' : 'Proveedor o a quién se le pagó'}</span><input data-k="tercero" list="dl-ter" value="${esc(d.tercero)}" autocomplete="off"><datalist id="dl-ter">${T.map(([t]) => `<option value="${esc(t)}">`).join('')}</datalist></label>
@@ -520,7 +521,7 @@ function abrirDoc(d0) {
     if (e.target.matches('[data-k="tercero"]')) { const t = T.find(([n]) => n === e.target.value); const nit = md.querySelector('[data-k="nit"]'); if (t && !nit.value) nit.value = t[1] || ''; }
     if (e.target.id === 'sop-file') {
       const f = e.target.files[0]; if (!f) return;
-      st.archivo = f; md.querySelector('#sop-z').innerHTML = sopZona(d, f);
+      st.archivo = f; md.querySelector('#sop-z').innerHTML = sopZona(d, f, ing);
     }
     if (e.target.id === 'sop-sin') md.querySelector('#sop-motf').classList.toggle('hide', !e.target.checked);
   });
@@ -558,9 +559,10 @@ function abrirDoc(d0) {
     }
   });
 }
-function sopZona(d, archivo) {
+function sopZona(d, archivo, ing) {
   if (archivo) return `<div class="ct-sopok">${ico('clip')}<span><b>${esc(archivo.name)}</b><small>${Math.round(archivo.size / 1024)} KB · se sube al guardar</small></span><button type="button" class="btn xs" data-x="sop-otro">Cambiar</button><input type="file" id="sop-file" accept="image/*,application/pdf" hidden></div>`;
   if (d.soporte) return `<div class="ct-sopok">${ico('clip')}<span><b>${esc(d.soporte.nombre)}</b><small>${d.soporte.mime === 'application/pdf' ? 'PDF' : 'Foto'} · en Drive</small></span><button type="button" class="btn xs" data-x="sop-ver">Ver</button><button type="button" class="btn xs" data-x="sop-otro">Reemplazar</button><button type="button" class="btn xs fant peligro" data-x="sop-quitar" aria-label="Quitar soporte">${ico('x')}</button><input type="file" id="sop-file" accept="image/*,application/pdf" hidden></div>`;
+  if (ing) return `<label class="ct-sopin">${ico('clip')}<span><b>PDF de la factura o cuenta de cobro (opcional)</b><small>Queda en Drive, en 02 Contabilidad / Ingresos</small></span><input type="file" id="sop-file" accept="image/*,application/pdf"></label>`;
   return `<label class="ct-sopin">${ico('cam')}<span><b>Foto o PDF del soporte</b><small>Tome la foto de la factura o el recibo, o elija el PDF</small></span><input type="file" id="sop-file" accept="image/*,application/pdf"></label>
     <label class="chk ct-sin"><input type="checkbox" id="sop-sin"${d.sinSoporte ? ' checked' : ''}><span>Registrar sin soporte</span></label>
     <div id="sop-motf" class="${d.sinSoporte ? '' : 'hide'}"><input class="inp" id="sop-mot" value="${esc(d.motivoSin || '')}" placeholder="Motivo (ej.: compra informal, recibo perdido)" aria-label="Motivo"></div>`;
@@ -1010,6 +1012,7 @@ document.addEventListener('click', (e) => {
     if (a === 'ingreso') return abrirDoc({ clase: 'INGRESO', fecha: hoy(), tercero: '', nit: '', categoria: 'Inspección CCTV', concepto: '', cotId: '', numero: '', base: 0, iva: 0, otros: 0, ret: {}, tipoSoporte: 'FACTURA_ELECTRONICA', pagos: [] });
     if (a === 'exportar') return exportar();
     if (a === 'importar') return importar(b.dataset.clase);
+    if (a === 'drive') { const w = window.open('', '_blank'); HR.apiOk('contCarpeta').then((r) => { if (w) w.location.href = r.url; else window.open(r.url, '_blank', 'noopener'); }).catch((err) => { if (w) w.close(); HR.toast(esc(err.message), 'err'); }); return; }
     if (a === 'per') { const d = Number(b.dataset.d); if (K.modo === 'mes') K.mes = sumMes(K.mes, d); else K.anio = String(Number(K.anio) + d); pintar(); return; }
     if (a === 'modo') { K.modo = b.dataset.m; pintar(); return; }
     if (a === 'hoy') { K.mes = hoy().slice(0, 7); K.anio = hoy().slice(0, 4); pintar(); return; }

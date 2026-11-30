@@ -126,7 +126,7 @@ function tarjeta(v) {
   const cot = v.cotId ? `<a class="ag-cot" href="#cotizacion/${encodeURIComponent(v.cotId)}">${ico('doc', 'i mini')}${esc(v.cotId)}</a>` : '';
   const hechos = (v.lista || []).filter((x) => x.ok).length, cr = cruces(v);
   return `<article class="ag-ev ${esc(v.tipo)} ${esc(v.estado)}" data-ev="${esc(v.id)}" tabindex="0">
-    <div class="ag-t"><span class="tag ${esc(v.tipo)}">${esc(TIPOS[v.tipo])}</span><span class="est e-${esc(v.estado)}">${esc(ESTADOS[v.estado])}</span>${cot}</div>
+    <div class="ag-t"><span class="tag ${esc(v.tipo)}">${esc(TIPOS[v.tipo])}</span><span class="est e-${esc(v.estado)}">${esc(ESTADOS[v.estado])}</span>${(v.historial || []).length ? `<span class="ag-rep" title="${esc('Antes: ' + v.historial.map(cuando).join(' · '))}">Reprogramada${v.historial.length > 1 ? ' ×' + v.historial.length : ''}</span>` : ''}${cot}</div>
     <h3>${esc(v.titulo)}</h3>
     <div class="ag-m">${ico('cal', 'i mini')}${esc(v.inicio === v.fin ? fLarga(v.inicio) : fLarga(v.inicio) + ' → ' + fLarga(v.fin))}${v.hora ? ' · ' + esc(v.hora) + (v.horaFin ? '–' + esc(v.horaFin) : '') : ''}</div>
     ${v.lugar ? `<div class="ag-m">${ico('gps', 'i mini')}${esc(v.lugar)}</div>` : ''}
@@ -212,6 +212,8 @@ function editar(v0) {
       <div class="ev-lista"><div class="lb">Lista de verificación</div><div id="ev-items">${listaHTML(v)}</div>
         <div class="ev-add"><input id="ev-nuevo" placeholder="Agregar un punto…" aria-label="Nuevo punto de la lista"><button type="button" class="btn sm" data-x="add">${ico('mas')}</button></div></div>
       <div class="ev-cruce hide" id="ev-cruce"></div></fieldset>
+      ${nuevo || !(v.historial || []).length ? '' : `<div class="ev-hist"><div class="lb">Fechas anteriores (${v.historial.length})</div>${v.historial.slice().reverse().map((h) => `<div class="ev-h"><b>${esc(cuando(h))}</b><span>${esc(h.motivo || 'Cambio de fecha')} · ${esc(HR.ui.hace ? HR.ui.hace(h.t) : '')}${h.por ? ' · ' + esc(nombreDe(h.por)) : ''}</span></div>`).join('')}</div>`}
+      ${nuevo || lector || v.estado === 'CANCELADO' ? '' : `<div class="ev-repro"><button type="button" class="btn sm pri" data-x="reprogramar">${ico('cal')}Reprogramar</button><span class="ayuda-c">Cambia la fecha y deja la anterior en el historial, con el motivo. Se avisa al equipo y se actualiza el calendario.</span></div>`}
       ${nuevo ? '' : `<div class="ev-ext"><a class="btn sm" target="_blank" rel="noopener" href="${esc(gcalUrl(v))}">${ico('cal')}Google Calendar</a><button type="button" class="btn sm" data-x="ics">${ico('cal')}Archivo .ics</button>${v.telefono ? `<a class="btn sm" target="_blank" rel="noopener" href="${esc(waUrl(v))}">${ico('wa')}WhatsApp al contacto</a>` : ''}</div>`}</div>
     <div class="mf">${nuevo || lector ? '' : `<button class="btn peligro" data-x="borrar">${ico('basura')}<span class="tx">Eliminar</span></button>`}<span style="flex:1"></span><button class="btn" data-x="cerrar">Cancelar</button>${lector ? '' : `<button class="btn pri" data-x="guardar">${nuevo ? 'Agendar' : 'Guardar'}</button>`}</div>`, true);
   d.classList.add('ev-modal');
@@ -249,7 +251,8 @@ function editar(v0) {
     if (a === 'add') { const i = $('#ev-nuevo', d); if (i.value.trim()) { v.lista.push({ t: i.value.trim(), ok: false }); i.value = ''; $('#ev-items', d).innerHTML = listaHTML(v); i.focus(); } return; }
     if (a === 'quitar') { v.lista.splice(Number(b.dataset.i), 1); $('#ev-items', d).innerHTML = listaHTML(v); return; }
     if (a === 'ics') { descargarIcs(v); return; }
-    if (a === 'ub-buscar') { leer(); return ubBuscar(); }
+    if (a === 'reprogramar') { leer(); return reprogramar(v0, v); }
+    if (a === 'ub-buscar') { leer(); clearTimeout(ubTimer); return ubBuscar(false); }
     if (a === 'ub-gps') {
       if (!navigator.geolocation) { HR.toast('Este equipo no ofrece ubicación.', 'err'); return; }
       b.disabled = true;
@@ -259,7 +262,7 @@ function editar(v0) {
     }
     if (a === 'ub-quitar') { v.lat = null; v.lng = null; v.mapa = ''; if (pin) { pin.remove(); pin = null; } pintarIr(); return; }
     if (a === 'ub-copiar') { copiar(textoUbicacion(v)); return; }
-    if (a === 'ub-res') { const [la, lo] = b.dataset.ll.split(',').map(Number); $('#ev-ub-res', d).innerHTML = ''; ubPoner(la, lo, true); return; }
+    if (a === 'ub-res') { const [la, lo] = b.dataset.ll.split(',').map(Number); $('#ev-ub-res', d).innerHTML = ''; const lu = $('[data-e="lugar"]', d); if (lu && !lu.value.trim()) lu.value = b.dataset.n || ''; $('#ev-ub-q', d).value = ''; ubPoner(la, lo, true); return; }
     if (a === 'borrar') {
       cerrarModal();
       if (!(await confirmar('Eliminar evento', `Se elimina «${esc(v.titulo)}» de la agenda y del calendario de Google. Si solo se aplazó o se canceló, mejor cambie su estado.`, 'Eliminar', true))) return editar(v0);
@@ -292,38 +295,110 @@ function editar(v0) {
     $('#ev-ir', d).innerHTML = (v.lat != null || v.mapa) ? `<span class="ev-ll mono">${v.lat != null ? esc(fmtLL(v.lat, v.lng)) : 'Enlace de Google Maps'}</span>
       <a class="btn sm" target="_blank" rel="noopener" href="${esc(urlGoogle(v))}">${ico('ir')}Google Maps</a><a class="btn sm" target="_blank" rel="noopener" href="${esc(urlWaze(v))}">${ico('ir')}Waze</a>
       <button type="button" class="btn sm" data-x="ub-copiar">${ico('copiar')}Copiar ubicación</button>${lector ? '' : `<button type="button" class="btn sm fant" data-x="ub-quitar">${ico('x')}Quitar</button>`}`
-      : `<span class="ayuda-c" style="margin:0">${tiene ? 'Sin punto exacto: Maps y Waze buscarán por la dirección escrita. ' : ''}Toque el mapa para marcar el sitio.</span>`;
+      : `<span class="ayuda-c" style="margin:0">${tiene ? 'Sin punto exacto: Maps y Waze buscarán por la dirección escrita. ' : ''}<b>Toque el mapa para poner el punto</b> (puede arrastrarlo; arriba a la derecha está la vista satelital).</span>`;
   };
   const ubPoner = (la, lo, mover) => {
     v.lat = Math.round(la * 1e6) / 1e6; v.lng = Math.round(lo * 1e6) / 1e6;
     if (mapa) { if (!pin) { pin = L.marker([v.lat, v.lng], { icon: U.pinHR(0), draggable: !lector }).addTo(mapa); pin.on('dragend', () => { const p = pin.getLatLng(); ubPoner(p.lat, p.lng, false); }); } else pin.setLatLng([v.lat, v.lng]); if (mover) mapa.setView([v.lat, v.lng], 17); }
     pintarIr();
   };
-  const ubBuscar = async () => {
-    const q = $('#ev-ub-q', d).value.trim(), box = $('#ev-ub-res', d); if (!q) return;
+  /* búsqueda: geocodificador de Google (vía el servidor, gratis) + Photon (OpenStreetMap), con preferencia por el Eje Cafetero */
+  const itemUb = (x, fuente) => `<button type="button" class="ub-it" data-x="ub-res" data-ll="${esc(x.lat + ',' + x.lng)}" data-n="${esc(x.nombre)}">${ico('gps')}<span>${esc(x.nombre)}<small>${fuente}${x.exacto ? ' · punto exacto' : ''}</small></span></button>`;
+  const photon = async (q) => {
+    const r = await fetch('https://photon.komoot.io/api/?limit=6&lat=4.53&lon=-75.68&location_bias_scale=0.4&q=' + encodeURIComponent(q)).then((x) => x.json());
+    return (r.features || []).filter((f) => (f.properties.countrycode || '').toUpperCase() === 'CO').map((f) => {
+      const p = f.properties, n = [p.name, p.street ? p.street + (p.housenumber ? ' # ' + p.housenumber : '') : '', p.district || p.locality, p.city || p.county, p.state].filter(Boolean);
+      return { nombre: [...new Set(n)].join(', '), lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0] };
+    });
+  };
+  let ubSeq = 0;
+  const ubBuscar = async (soloRapido) => {
+    const q = $('#ev-ub-q', d).value.trim(), box = $('#ev-ub-res', d); if (!q) { box.innerHTML = ''; return; }
     const ll = coordsDe(q);
     if (ll) { box.innerHTML = ''; if (/^https:\/\//i.test(q)) v.mapa = q.slice(0, 500); ubPoner(ll[0], ll[1], true); $('#ev-ub-q', d).value = ''; return; }
     if (/^https:\/\//i.test(q)) {   // enlace corto (maps.app.goo.gl): se guarda tal cual para Google Maps; Waze usará la dirección
       v.mapa = q.slice(0, 500); box.innerHTML = '<span class="ayuda-c">Enlace guardado. Para que Waze lo abra exacto, toque también el sitio en el mapa.</span>'; $('#ev-ub-q', d).value = ''; pintarIr(); return;
     }
-    box.innerHTML = '<span class="ayuda-c">Buscando…</span>';
-    try {
-      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=co&accept-language=es&q=' + encodeURIComponent(q), { headers: { Accept: 'application/json' } }).then((x) => x.json());
-      box.innerHTML = r.length ? r.map((x) => `<button type="button" class="ub-it" data-x="ub-res" data-ll="${esc(x.lat + ',' + x.lon)}">${ico('gps')}<span>${esc(x.display_name)}</span></button>`).join('') : '<span class="ayuda-c">Sin resultados. Pruebe con barrio y municipio, o toque el sitio en el mapa.</span>';
-    } catch (e) { box.innerHTML = '<span class="ayuda-c">No se pudo buscar ahora. Toque el sitio en el mapa o pegue el enlace de Google Maps.</span>'; }
+    if (q.length < 3) return;
+    const n = ++ubSeq;
+    if (!soloRapido) box.innerHTML = '<span class="ayuda-c">Buscando en Google y OpenStreetMap…</span>';
+    const [g, o] = await Promise.all([soloRapido ? Promise.resolve([]) : HR.api('geocodificar', { q }).then((r) => (r.ok ? r.resultados : [])).catch(() => []), photon(q).catch(() => [])]);
+    if (n !== ubSeq) return;   // llegó una búsqueda más nueva
+    const vistos = new Set(), item = [];
+    g.forEach((x) => { const k = x.lat.toFixed(4) + x.lng.toFixed(4); if (!vistos.has(k)) { vistos.add(k); item.push(itemUb(x, 'Google')); } });
+    o.forEach((x) => { const k = x.lat.toFixed(4) + x.lng.toFixed(4); if (!vistos.has(k)) { vistos.add(k); item.push(itemUb(x, 'OpenStreetMap')); } });
+    box.innerHTML = item.length ? item.slice(0, 8).join('') + (soloRapido ? '<span class="ayuda-c">Pulse Buscar o Enter para buscar también en Google.</span>' : '')
+      : `<span class="ayuda-c">${soloRapido ? 'Pulse Buscar o Enter para buscar en Google.' : 'Sin resultados. Escriba barrio y municipio, pegue el enlace de Google Maps, o toque el sitio en el mapa (puede cambiar a vista satelital).'}</span>`;
   };
-  $('#ev-ub-q', d).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ubBuscar(); } });
-  $('#ev-ub-q', d).addEventListener('paste', () => setTimeout(() => { if (coordsDe($('#ev-ub-q', d).value) || /^https:\/\//i.test($('#ev-ub-q', d).value.trim())) ubBuscar(); }, 30));
+  let ubTimer = null;
+  $('#ev-ub-q', d).addEventListener('input', () => { clearTimeout(ubTimer); ubTimer = setTimeout(() => ubBuscar(true), 450); });
+  $('#ev-ub-q', d).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(ubTimer); ubBuscar(false); } });
+  $('#ev-ub-q', d).addEventListener('paste', () => setTimeout(() => { if (coordsDe($('#ev-ub-q', d).value) || /^https:\/\//i.test($('#ev-ub-q', d).value.trim())) ubBuscar(false); }, 30));
   pintarIr();
   U.cargarLeaflet().then(() => {
     const box = $('#ev-mapa', d); if (!box || !document.body.contains(box)) return;
     mapa = L.map(box, { zoomControl: true }).setView(v.lat != null ? [v.lat, v.lng] : [4.53, -75.68], v.lat != null ? 16 : 11);
-    U.capaOSM(mapa);
+    const calles = U.capaOSM(mapa);
+    const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Imágenes © Esri' });
+    const Vista = L.Control.extend({ options: { position: 'topright' }, onAdd() {
+      const b = L.DomUtil.create('button', 'ev-sat'); b.type = 'button'; b.textContent = 'Satélite';
+      L.DomEvent.disableClickPropagation(b);
+      b.addEventListener('click', () => { const s2 = mapa.hasLayer(sat); if (s2) { mapa.removeLayer(sat); calles.addTo(mapa); } else { mapa.removeLayer(calles); sat.addTo(mapa); } b.textContent = s2 ? 'Satélite' : 'Mapa'; });
+      return b; } });
+    new Vista().addTo(mapa);
     if (v.lat != null) ubPoner(v.lat, v.lng, false);
     if (!lector) mapa.on('click', (e) => ubPoner(e.latlng.lat, e.latlng.lng, false));
     setTimeout(() => mapa.invalidateSize(), 120);
   }).catch(() => { const box = $('#ev-mapa', d); if (box) box.innerHTML = '<span class="ayuda-c" style="padding:12px;display:block">No se pudo cargar el mapa.</span>'; });
   revisar();
+}
+/* ---- reprogramar: nueva fecha y motivo; el servidor deja la fecha anterior en el historial */
+const cuando = (h) => (h.inicio === h.fin || !h.fin ? fCorta(h.inicio) + ' ' + h.inicio.slice(0, 4) : fCorta(h.inicio) + ' al ' + fCorta(h.fin) + ' ' + h.fin.slice(0, 4)) + (h.hora ? ' · ' + h.hora + (h.horaFin ? '–' + h.horaFin : '') : '');
+const nombreDe = (email) => { const u = ((HR.S || {}).user || {}); return email === u.email ? 'usted' : String(email).split('@')[0]; };
+function jornadasEntre(ini, fin) { let n = 0; for (let x = ini; x <= fin; x = mas(x, 1)) if (habil(x)) n++; return Math.max(1, n); }
+const MOTIVOS = ['Solicitud del cliente', 'Clima / lluvia', 'Acceso o permisos no disponibles', 'Red sin limpiar o con nivel de agua alto', 'Equipo en mantenimiento', 'Cruce con otro trabajo', 'Otro'];
+function reprogramar(v0, v) {
+  const trabajo = v.tipo === 'TRABAJO', jor = jornadasEntre(v0.inicio, v0.fin);
+  const md = abrirModal(`<div class="mh"><h3>Reprogramar · ${esc(TIPOS[v.tipo])}</h3><button class="btn xs fant" data-r="x" aria-label="Cerrar">${ico('x')}</button></div>
+    <div class="mb"><p class="ayuda-c" style="margin:0 0 12px">Fecha actual: <b>${esc(cuando(v0))}</b>. Quedará en el historial del evento.</p>
+      <div class="frm"><label class="campo w2"><span>Nueva fecha${trabajo ? ' de inicio' : ''}</span><input type="date" id="rp-ini" value="${esc(v0.inicio)}"></label>
+        ${trabajo ? `<label class="campo"><span>Jornadas</span><input id="rp-jor" inputmode="numeric" value="${jor}"></label><label class="campo"><span>Termina</span><input type="date" id="rp-fin" value="${esc(v0.fin)}"></label>` : ''}
+        <label class="campo"><span>Hora</span><input type="time" id="rp-h" value="${esc(v0.hora || '')}"></label><label class="campo"><span>Hasta</span><input type="time" id="rp-hf" value="${esc(v0.horaFin || '')}"></label>
+        <label class="campo w2"><span>Motivo</span><select id="rp-mot">${MOTIVOS.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>
+        <label class="campo w4"><span>Detalle (opcional)</span><input id="rp-det" placeholder="Ej.: la administración pidió pasarla para la otra semana"></label>
+        <label class="chk w4"><input type="checkbox" id="rp-conf"${v0.estado === 'CONFIRMADO' ? '' : ' checked'}><span>Queda por confirmar con el cliente</span></label></div>
+      <div class="ev-cruce hide" id="rp-cruce"></div></div>
+    <div class="mf"><button class="btn" data-r="volver">Volver</button><button class="btn pri" data-r="ok">Reprogramar</button></div>`);
+  const nuevaFin = () => { if (!trabajo) return; const n = parseInt(md.querySelector('#rp-jor').value, 10) || 1; md.querySelector('#rp-fin').value = finJornadas(md.querySelector('#rp-ini').value, n); };
+  const revisar = () => {
+    const ini = md.querySelector('#rp-ini').value, fin = trabajo ? md.querySelector('#rp-fin').value : ini, box = md.querySelector('#rp-cruce');
+    const cr = cruces(Object.assign({}, v, { inicio: ini, fin })), fe = festivo(ini);
+    box.classList.toggle('hide', !cr.length && !fe && dow(ini) !== 6);
+    box.innerHTML = (cr.length ? `<b>Ojo:</b> cruce con ${cr.map((x) => esc(x.titulo + ' (' + fCorta(x.inicio) + ')')).join(' · ')}. ` : '') + (fe || dow(ini) === 6 ? `<b>${fe ? 'Festivo' : 'Domingo'}:</b> ${esc(fLarga(ini))}.` : '');
+  };
+  md.addEventListener('input', (e) => { if (e.target.id === 'rp-ini' || e.target.id === 'rp-jor') nuevaFin(); revisar(); });
+  revisar();
+  md.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-r]'); if (!b) return;
+    if (b.dataset.r === 'x') return cerrarModal();
+    if (b.dataset.r === 'volver') return editar(v);
+    const ini = md.querySelector('#rp-ini').value; if (!ini) return;
+    const fin = trabajo ? (md.querySelector('#rp-fin').value || ini) : ini;
+    const h = md.querySelector('#rp-h').value, hf = md.querySelector('#rp-hf').value;
+    if (ini === v0.inicio && fin === v0.fin && h === (v0.hora || '') && hf === (v0.horaFin || '')) { HR.toast('Elija una fecha u hora distinta.', 'err'); return; }
+    const det = md.querySelector('#rp-det').value.trim(), mot = md.querySelector('#rp-mot').value + (det ? ': ' + det : '');
+    const env = Object.assign({}, v, { inicio: ini, fin, hora: h, horaFin: hf, estado: md.querySelector('#rp-conf').checked ? 'PROGRAMADO' : (v.estado === 'REALIZADO' ? 'PROGRAMADO' : v.estado) });
+    delete env._jornadas;
+    b.disabled = true;
+    try {
+      const r = await HR.api('agendaGuardar', { evento: env, motivo: mot });
+      if (!r.ok && r.codigo === 'CONFLICTO') { HR.toast(esc(r.error), 'err', 8000); await cargar(); cerrarModal(); pintar(); return; }
+      if (!r.ok) throw new Error(r.error);
+      const i = A.eventos.findIndex((x) => x.id === r.evento.id); if (i >= 0) A.eventos[i] = r.evento;
+      cerrarModal(); A.dia = r.evento.inicio; A.mes = r.evento.inicio.slice(0, 7); pintar();
+      HR.toast(`Reprogramada para ${esc(cuando(r.evento))}.${r.avisados ? ' Se avisó al equipo.' : ''}${r.calendario === 'ok' ? ' Calendario actualizado.' : ''}`, 'ok', 7000);
+    } catch (err) { HR.toast(esc(err.message), 'err'); b.disabled = false; }
+  });
 }
 /* ---- enlaces para llegar */
 const fmtLL = (la, lo) => `${la.toFixed(6)}, ${lo.toFixed(6)}`;
