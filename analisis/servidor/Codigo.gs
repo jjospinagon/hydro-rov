@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.13.4 (2026-11-30)';
+var VERSION = '1.13.6 (2026-11-30)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -136,6 +136,7 @@ function despachar_(q) {
     case 'contDoc': contNivel_(ses); return contDocGuardar_(ses, q);
     case 'contPago': contNivel_(ses); return contPago_(ses, q);
     case 'contPagoQuitar': contNivel_(ses); return contPagoQuitar_(ses, q);
+    case 'contPagoEditar': contNivel_(ses); return contPagoEditar_(ses, q);
     case 'contEliminar': contNivel_(ses); return contDocEliminar_(ses, q);
     case 'contMov': contNivel_(ses); return contMovGuardar_(ses, q);
     case 'contCfg': contNivel_(ses); return contCfg_(ses, q);
@@ -1552,8 +1553,11 @@ function contPagoLimpio_(C, p) {
   if (!p || typeof p !== 'object') throw Falla_('No llegó el pago.');
   var f = fechaOk_(p.fecha); if (!f) throw Falla_('Indique la fecha del pago.');
   var v = plata_(p.valor, 0); if (!(v > 0)) throw Falla_('El valor del pago debe ser mayor que cero.');
-  if (!contCuenta_(C, p.cuenta)) throw Falla_('Elija la cuenta del pago.');
-  return { id: 'P' + aleatorio_(4).toUpperCase(), fecha: f, valor: v, cuenta: String(p.cuenta), ref: txt_(p.ref, 80), nota: txt_(p.nota, 300) };
+  var cu = contCuenta_(C, p.cuenta);
+  if (!cu) throw Falla_('Elija la cuenta del pago.');
+  var o = { id: 'P' + aleatorio_(4).toUpperCase(), fecha: f, valor: v, cuenta: String(p.cuenta), ref: txt_(p.ref, 80), nota: txt_(p.nota, 300) };
+  if (cu.tipo === 'SOCIO' && p.aporte) o.aporte = true;   // 1.13.6: lo puso un socio y NO se le devuelve (aporte a la empresa)
+  return o;
 }
 function contDatos_(ses) {
   var C = leerCont_();
@@ -1721,6 +1725,24 @@ function contPagoQuitar_(ses, q) {
     contTotales_(d); d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
     guardarCont_(C);
     auditar_(ses.email, 'cont_pago_quitado', d.id + ' ' + q.pagoId);
+    return { ok: true, doc: d };
+  });
+}
+/* 1.13.6: corregir un pago ya registrado (de qué cuenta o bolsillo salió, si se le debe al socio, fecha, valor, referencia) */
+function contPagoEditar_(ses, q) {
+  return conCandado_(function () {
+    var C = leerCont_(), d = contBuscar_(C.docs, String(q.id || ''));
+    if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    var i = -1; (d.pagos || []).forEach(function (p, k) { if (p.id === String(q.pagoId || '')) i = k; });
+    if (i < 0) throw Falla_('Ese pago ya no existe.');
+    var ant = d.pagos[i], nv = contPagoLimpio_(C, Object.assign({ fecha: ant.fecha, valor: ant.valor, cuenta: ant.cuenta, ref: ant.ref, nota: ant.nota }, q.pago || {}));
+    nv.id = ant.id;
+    var otros = d.pagos.reduce(function (a, p, k) { return a + (k === i ? 0 : p.valor); }, 0);
+    if (otros + nv.valor > d.neto + 1) throw Falla_('Con ese valor los pagos superan el neto del documento ($' + miles_(d.neto) + ').');
+    d.pagos[i] = nv; contTotales_(d);
+    d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_pago_editado', d.id + ' ' + ant.id + ' ' + ant.cuenta + (ant.aporte ? '/aporte' : '') + ' ' + ant.valor + ' → ' + nv.cuenta + (nv.aporte ? '/aporte' : '') + ' ' + nv.valor);
     return { ok: true, doc: d };
   });
 }
