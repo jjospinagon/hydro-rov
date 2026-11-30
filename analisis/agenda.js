@@ -9,7 +9,7 @@ const { $, $$, ico, hoy, abrirModal, cerrarModal, confirmar } = U;
 const esc = HR.esc;
 const A = { eventos: [], cargado: false, mes: hoy().slice(0, 7), vista: null, tipo: '', dia: hoy() };
 const TIPOS = { VISITA: 'Visita previa', TRABAJO: 'Trabajo', OTRO: 'Otro' };
-const ESTADOS = { PROGRAMADO: 'Programado', CONFIRMADO: 'Confirmado', REALIZADO: 'Realizado', CANCELADO: 'Cancelado' };
+const ESTADOS = { PROGRAMADO: 'Por aprobar', CONFIRMADO: 'Aprobado', REALIZADO: 'Realizado', CANCELADO: 'Cancelado' };   // 1.13.1: se aprueba en la app, no en el correo
 const LISTA_VISITA = ['Localizar pozos, cámaras y puntos de acceso', 'Verificar diámetros, materiales y profundidades', 'Confirmar o medir las longitudes de los tramos',
   'Revisar limpieza de la red y nivel de agua', 'Definir dónde se ubica el equipo (acceso vehicular y energía)', 'Registrar el contacto de la administración o del sitio'];
 const LISTA_TRABAJO = ['Anticipo recibido', 'Accesos localizados, destapados y autorizados', 'Tuberías limpias y desobstruidas', 'Control del nivel de agua coordinado', 'Equipo cargado y probado (baterías, cable, cámara)'];
@@ -99,7 +99,7 @@ function pintar() {
   $('#ag-kpis').innerHTML = kp('Próxima visita', pv ? esc(fCorta(pv.inicio)) + (pv.hora ? `<small> ${esc(pv.hora)}</small>` : '') : '—', pv ? esc(pv.cliente || pv.titulo) : 'Sin visitas pendientes')
     + kp('Próximo trabajo', pt ? esc(fCorta(pt.inicio)) : '—', pt ? esc(pt.cliente || pt.titulo) : 'Sin trabajos pendientes')
     + kp('Días de equipo ocupado', ocup + '<small> en ' + MESES[m - 1] + '</small>', 'jornadas de trabajo programadas')
-    + kp('Por confirmar', act.filter((v) => v.estado === 'PROGRAMADO' && v.fin >= h).length, 'eventos sin confirmar con el cliente');
+    + kp('Por aprobar', act.filter((v) => v.estado === 'PROGRAMADO' && v.fin >= h).length, 'agendados, pendientes de aprobar en la app');
   if (A.vista === 'mes') pintarMes(); else pintarLista();
 }
 function chip(v, d) {
@@ -133,7 +133,8 @@ function tarjeta(v) {
     ${v.lat != null || v.mapa || v.lugar ? `<div class="ag-ir"><a class="btn xs" target="_blank" rel="noopener" href="${esc(urlGoogle(v))}">${ico('ir')}Maps</a><a class="btn xs" target="_blank" rel="noopener" href="${esc(urlWaze(v))}">${ico('ir')}Waze</a>${v.lat != null || v.mapa ? `<button type="button" class="btn xs fant" data-copiar-ub="${esc(v.id)}">${ico('copiar')}Copiar</button>` : ''}</div>` : ''}
     ${v.contacto || v.telefono ? `<div class="ag-m">${ico('user', 'i mini')}${esc([v.contacto, v.telefono].filter(Boolean).join(' · '))}</div>` : ''}
     <div class="ag-p">${(v.lista || []).length ? `<span class="prog" title="Lista de verificación"><i style="width:${Math.round((hechos / v.lista.length) * 100)}%"></i></span><small>${hechos}/${v.lista.length}</small>` : ''}
-      ${cr.length ? `<span class="cruce" title="${esc(cr.map((x) => x.titulo).join(' · '))}">Cruce con ${cr.length} evento${cr.length === 1 ? '' : 's'}</span>` : ''}${v.gcal ? `<span class="gc" title="Copiado al calendario de Google">${ico('cal', 'i mini')}Google</span>` : ''}</div></article>`;
+      ${cr.length ? `<span class="cruce" title="${esc(cr.map((x) => x.titulo).join(' · '))}">Cruce con ${cr.length} evento${cr.length === 1 ? '' : 's'}</span>` : ''}${v.gcal ? `<span class="gc" title="Copiado al calendario de Google">${ico('cal', 'i mini')}Google</span>` : ''}</div>
+    ${v.estado === 'PROGRAMADO' && !U.esLector() ? `<div class="ag-apr"><span>Pendiente de aprobación</span><button type="button" class="btn xs" data-apr="no" data-id="${esc(v.id)}">No aprobar</button><button type="button" class="btn xs pri" data-apr="si" data-id="${esc(v.id)}">Aprobar</button></div>` : ''}</article>`;
 }
 function pintarDia() {
   const box = $('#ag-dia'); if (!box) return;
@@ -150,6 +151,20 @@ function pintarLista() {
     : `<div class="vacio"><h3>${A.anteriores ? 'Sin eventos anteriores' : 'Nada programado'}</h3><p>${A.anteriores ? '' : 'Agende una visita técnica previa o programe un trabajo.'}</p></div>`)
     + `<p style="margin-top:14px"><button class="chip" data-ag="anteriores">${A.anteriores ? 'Ver próximos' : 'Ver anteriores'}</button></p>`;
 }
+/* 1.13.1: el evento se agenda en el calendario sin «por confirmar»; aprobarlo o no se hace aquí */
+async function aprobar(v, si, alTerminar) {
+  if (!si && !(await confirmar('No aprobar', `«${esc(v.titulo)}» (${esc(cuando(v))}) queda como no aprobado: se quita del calendario de Google y se avisa al equipo. Si luego se aprueba, cambie el estado en el evento y se vuelve a agendar.`, 'No aprobar', true))) return false;
+  try {
+    const env = Object.assign({}, v, { estado: si ? 'CONFIRMADO' : 'CANCELADO' }); delete env._jornadas;
+    const r = await HR.api('agendaGuardar', { evento: env });
+    if (!r.ok && r.codigo === 'CONFLICTO') { HR.toast(esc(r.error), 'err', 8000); await cargar(); pintar(); return true; }
+    if (!r.ok) throw new Error(r.error);
+    const i = A.eventos.findIndex((x) => x.id === r.evento.id); if (i >= 0) A.eventos[i] = r.evento;
+    if (alTerminar) alTerminar(r.evento); pintar();
+    HR.toast(si ? `Aprobado${r.avisados ? `. Se avisó a ${r.avisados} persona${r.avisados === 1 ? '' : 's'}` : ''}.` : 'No aprobado: se quitó del calendario.', 'ok');
+    return true;
+  } catch (err) { HR.toast(esc(err.message), 'err'); return true; }
+}
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#v-agenda') && !e.target.closest('[data-ag="nuevo"]')) return;
   const b = e.target.closest('[data-ag]');
@@ -162,6 +177,8 @@ document.addEventListener('click', (e) => {
   }
   const cu = e.target.closest('[data-copiar-ub]');
   if (cu) { const v = A.eventos.find((x) => x.id === cu.dataset.copiarUb); if (v) copiar(textoUbicacion(v)); return; }
+  const ap = e.target.closest('[data-apr]');
+  if (ap) { e.stopPropagation(); const v = A.eventos.find((x) => x.id === ap.dataset.id); if (v) aprobar(v, ap.dataset.apr === 'si'); return; }
   const ev = e.target.closest('[data-ev]');
   if (ev && !e.target.closest('a')) { const v = A.eventos.find((x) => x.id === ev.dataset.ev); if (v) editar(v); return; }
   const dia = e.target.closest('[data-dia]');
@@ -186,7 +203,7 @@ function editar(v0) {
   const v = JSON.parse(JSON.stringify(v0)), lector = U.esLector(), nuevo = !v.id;
   const cots = (HR.cotIndice ? HR.cotIndice() : []).filter((c) => c.estado !== 'NO_APROBADA' || c.id === v.cotId);
   const d = abrirModal(`<div class="mh"><h3>${nuevo ? (v.tipo === 'TRABAJO' ? 'Programar trabajo' : v.tipo === 'VISITA' ? 'Agendar visita previa' : 'Nuevo evento') : esc(TIPOS[v.tipo])}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
-    <div class="mb"><fieldset ${lector ? 'disabled' : ''} class="ev-f">
+    <div class="mb">${!nuevo && !lector && v.estado === 'PROGRAMADO' ? `<div class="ag-apr ev-apr"><span>Pendiente de aprobación</span><button type="button" class="btn sm" data-x="apr-no">No aprobar</button><button type="button" class="btn sm pri" data-x="apr-si">Aprobar</button></div>` : ''}<fieldset ${lector ? 'disabled' : ''} class="ev-f">
       <div class="chips seg ev-tipo">${Object.entries(TIPOS).map(([k, l]) => `<button type="button" class="chip${v.tipo === k ? ' on' : ''}" data-tipo="${k}">${l}</button>`).join('')}</div>
       <div class="frm">
         <label class="campo w4"><span>Título</span><input data-e="titulo" value="${esc(v.titulo)}" required></label>
@@ -267,6 +284,12 @@ function editar(v0) {
       cerrarModal();
       if (!(await confirmar('Eliminar evento', `Se elimina «${esc(v.titulo)}» de la agenda y del calendario de Google. Si solo se aplazó o se canceló, mejor cambie su estado.`, 'Eliminar', true))) return editar(v0);
       try { await HR.apiOk('agendaEliminar', { id: v.id }); A.eventos = A.eventos.filter((x) => x.id !== v.id); pintar(); HR.toast('Evento eliminado.', 'ok'); } catch (err) { HR.toast(esc(err.message), 'err'); }
+      return;
+    }
+    if (a === 'apr-si' || a === 'apr-no') {
+      leer();
+      const hecho = await aprobar(v, a === 'apr-si', () => cerrarModal());
+      if (!hecho) editar(v0);
       return;
     }
     if (a === 'guardar') {
@@ -366,7 +389,7 @@ function reprogramar(v0, v) {
         <label class="campo"><span>Hora</span><input type="time" id="rp-h" value="${esc(v0.hora || '')}"></label><label class="campo"><span>Hasta</span><input type="time" id="rp-hf" value="${esc(v0.horaFin || '')}"></label>
         <label class="campo w2"><span>Motivo</span><select id="rp-mot">${MOTIVOS.map((m) => `<option>${esc(m)}</option>`).join('')}</select></label>
         <label class="campo w4"><span>Detalle (opcional)</span><input id="rp-det" placeholder="Ej.: la administración pidió pasarla para la otra semana"></label>
-        <label class="chk w4"><input type="checkbox" id="rp-conf"${v0.estado === 'CONFIRMADO' ? '' : ' checked'}><span>Queda por confirmar con el cliente</span></label></div>
+        <label class="chk w4"><input type="checkbox" id="rp-conf"${v0.estado === 'CONFIRMADO' ? '' : ' checked'}><span>Queda pendiente de aprobación</span></label></div>
       <div class="ev-cruce hide" id="rp-cruce"></div></div>
     <div class="mf"><button class="btn" data-r="volver">Volver</button><button class="btn pri" data-r="ok">Reprogramar</button></div>`);
   const nuevaFin = () => { if (!trabajo) return; const n = parseInt(md.querySelector('#rp-jor').value, 10) || 1; md.querySelector('#rp-fin').value = finJornadas(md.querySelector('#rp-ini').value, n); };

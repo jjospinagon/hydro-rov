@@ -66,19 +66,19 @@ function confirmar(titulo, texto, boton = 'Confirmar', peligro = false) {
 function progreso(texto) {
   let el = document.createElement('div'); el.className = 'progreso'; el.innerHTML = `<div class="t">${esc(texto)}</div><div class="b"><i></i></div>`;
   document.body.appendChild(el);
-  const ocu = ocupar(), sigue = () => !!el;
+  const ocu = ocupar('', true), sigue = () => !!el;
   return { set(p, t) { if (!el) return; el.querySelector('i').style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + '%'; if (t) el.querySelector('.t').textContent = t; }, fin() { if (!el) return; el.remove(); el = null; ocu(); }, sigue };
 }
 
-/* ============================================================ indicador de trabajo en curso (1.13.0)
-   Toda orden que va al servidor (y todo progreso() local) se ve: barra animada arriba, cursor de espera, el botón o
-   elemento que la disparó queda con un giro y bloqueado (no se puede volver a tocar hasta que termine) y, si tarda más de
-   un segundo, un aviso flotante «Guardando…/Cargando…». Se resuelve aquí, en un solo sitio, para que cubra toda la app. */
-const OCU = { n: 0, ult: null, t: 0, txt: '', tPill: null };
+/* ============================================================ indicador de trabajo en curso (1.13.0, ajustado 1.13.1)
+   Toda orden que va al servidor (y todo progreso() local) se ve con UN solo indicador: si salió de un botón, ese botón
+   gira y queda bloqueado (no se puede volver a tocar hasta que termine); si no hay botón a la vista, aparece el aviso
+   flotante «Guardando…/Cargando…». Si la pantalla ya muestra su propio avance (progreso()), no se agrega nada más. */
+const OCU = { n: 0, vis: 0, ult: null, t: 0, txt: '', tPill: null };
 const MARCABLE = 'button, a.btn, a[data-v], [data-accion], [data-ct], [data-tab], .inf, tr[data-doc], tr[data-id], [role="button"], label.btn';
 function anotarToque(e) {
   const el = (e.submitter) || (e.target && e.target.closest ? e.target.closest(MARCABLE) : null);
-  if (el && !el.closest('#modal-doc .mh')) { OCU.ult = el; OCU.t = performance.now(); }
+  if (el) { OCU.ult = el; OCU.t = performance.now(); }
 }
 document.addEventListener('click', anotarToque, true);
 document.addEventListener('submit', anotarToque, true);
@@ -89,36 +89,36 @@ const TXT_ACC = [[/^(login|activar)$/, 'Verificando…'], [/^(guardar|cot(Guarda
   [/(usuarioReiniciar|olvide)/, 'Enviando el correo…'], [/(contImportar)/, 'Importando…'], [/geocodificar/, 'Buscando…']];
 function textoAccion(a) { for (const [re, t] of TXT_ACC) if (re.test(a)) return t; return 'Cargando…'; }
 function pintarOcupado() {
-  const on = OCU.n > 0;
-  document.body.classList.toggle('ocupado', on);
-  let bar = document.getElementById('carga-barra');
-  if (on && !bar) { bar = document.createElement('div'); bar.id = 'carga-barra'; bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Procesando'); document.body.appendChild(bar); }
-  if (bar) bar.classList.toggle('on', on);
   clearTimeout(OCU.tPill);
+  const falta = OCU.n > OCU.vis;     // hay trabajo sin un botón que lo muestre
   const pill = document.getElementById('carga-pill');
-  if (!on) { if (pill) pill.classList.remove('on'); return; }
+  if (!falta) { if (pill) pill.classList.remove('on'); return; }
   OCU.tPill = setTimeout(() => {
-    if (OCU.n <= 0 || document.querySelector('.progreso')) return;
+    if (OCU.n <= OCU.vis || document.querySelector('.progreso')) return;
     let p = document.getElementById('carga-pill');
     if (!p) { p = document.createElement('div'); p.id = 'carga-pill'; p.setAttribute('role', 'status'); p.setAttribute('aria-live', 'polite'); p.innerHTML = '<i></i><span></span>'; document.body.appendChild(p); }
     p.querySelector('span').textContent = OCU.txt || 'Procesando…'; p.classList.add('on');
-  }, 900);
+  }, 700);
 }
-/* marca el trabajo en curso; devuelve la función que lo da por terminado */
-function ocupar(accion) {
+/* marca el trabajo en curso; devuelve la función que lo da por terminado. mudo: bloquea el botón sin girarlo (la
+   pantalla ya muestra su propio avance) */
+function ocupar(accion, mudo) {
   OCU.n++; if (accion) OCU.txt = textoAccion(accion);
   let el = OCU.ult && performance.now() - OCU.t < 1500 && document.contains(OCU.ult) ? OCU.ult : null;
   if (el && (el.matches('input, select, textarea') || el.closest('#side') && !el.matches('a[data-v]'))) el = null;
+  const boton = !!el && el.matches('button, .btn') && !mudo;
   if (el) {
     el._oc = (el._oc || 0) + 1;
-    if (el._oc === 1) { el.classList.add('cargando'); el.setAttribute('aria-busy', 'true'); if (el.tagName === 'BUTTON') { el._dis = el.disabled; el.disabled = true; } }
+    if (el._oc === 1) { el.classList.add('cargando'); el.classList.toggle('mudo', !boton); el.setAttribute('aria-busy', 'true'); if (el.tagName === 'BUTTON') { el._dis = el.disabled; el.disabled = true; } }
   }
+  const cuenta = boton || !!mudo;   // con su propio avance a la vista tampoco hace falta el aviso
+  if (cuenta) OCU.vis++;
   setTimeout(pintarOcupado, 0);
   let hecho = false;
   return () => {
     if (hecho) return; hecho = true;
-    OCU.n = Math.max(0, OCU.n - 1);
-    if (el && --el._oc <= 0) { el._oc = 0; el.classList.remove('cargando'); el.removeAttribute('aria-busy'); if (el.tagName === 'BUTTON') el.disabled = !!el._dis; }
+    OCU.n = Math.max(0, OCU.n - 1); if (cuenta) OCU.vis = Math.max(0, OCU.vis - 1);
+    if (el && --el._oc <= 0) { el._oc = 0; el.classList.remove('cargando', 'mudo'); el.removeAttribute('aria-busy'); if (el.tagName === 'BUTTON') el.disabled = !!el._dis; }
     pintarOcupado();
   };
 }

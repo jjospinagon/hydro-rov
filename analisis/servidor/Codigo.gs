@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.13.0 (2026-11-29)';
+var VERSION = '1.13.1 (2026-11-29)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -1356,10 +1356,10 @@ function avisoAgenda_(ev, antes, ses) {
   var nombre = nombreCorto_(ses.email);
   var base = { sec: 'agenda', url: '#agenda', ref: ev.id };
   if (!antes) return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' agendada: ' + (ev.cliente || ev.titulo), cu: cuandoTxt_(ev) + (ev.lugar ? ' · ' + ev.lugar : '') + ' — por ' + nombre });
-  if (antes.estado !== ev.estado && ev.estado === 'CANCELADO') return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' cancelada: ' + (ev.cliente || ev.titulo), cu: cuandoTxt_(antes) + ' — por ' + nombre });
+  if (antes.estado !== ev.estado && ev.estado === 'CANCELADO') return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + (antes.estado === 'PROGRAMADO' ? ' no aprobada: ' : ' cancelada: ') + (ev.cliente || ev.titulo), cu: cuandoTxt_(antes) + ' — por ' + nombre });
   if (antes.inicio !== ev.inicio || antes.fin !== ev.fin || antes.hora !== ev.hora) { var h = ev.historial || [], mot = h.length ? h[h.length - 1].motivo : '';
     return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' reprogramada: ' + (ev.cliente || ev.titulo), cu: 'Antes ' + cuandoTxt_(antes) + ' → ahora ' + cuandoTxt_(ev) + (mot ? ' (' + mot + ')' : '') + ' — por ' + nombre }); }
-  if (antes.estado !== ev.estado && ev.estado === 'CONFIRMADO') return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' confirmada: ' + (ev.cliente || ev.titulo), cu: cuandoTxt_(ev) + ' — por ' + nombre });
+  if (antes.estado !== ev.estado && ev.estado === 'CONFIRMADO') return Object.assign(base, { ti: TIPO_TXT[ev.tipo] + ' aprobada: ' + (ev.cliente || ev.titulo), cu: cuandoTxt_(ev) + ' — por ' + nombre });
   return null;
 }
 /* búsqueda de direcciones con el geocodificador de Google (servicio Maps de Apps Script: no requiere llave ni facturación),
@@ -1416,7 +1416,7 @@ function calendario_() {
 }
 function fechaHora_(d, h) { return new Date(d + 'T' + (h || '00:00') + ':00-05:00'); }   // Colombia no tiene horario de verano
 function calDescripcion_(ev) {
-  var L = [TIPO_TXT[ev.tipo] + ' · ' + ({ PROGRAMADO: 'Programado (por confirmar)', CONFIRMADO: 'Confirmado', REALIZADO: 'Realizado', CANCELADO: 'Cancelado' })[ev.estado]];
+  var L = [TIPO_TXT[ev.tipo] + ' · ' + ({ PROGRAMADO: 'Agendado', CONFIRMADO: 'Aprobado', REALIZADO: 'Realizado', CANCELADO: 'Cancelado' })[ev.estado]];
   if (ev.cliente) L.push('Cliente: ' + ev.cliente);
   if (ev.cotId) L.push('Cotización: ' + ev.cotId);
   if (ev.contacto || ev.telefono) L.push('Contacto: ' + [ev.contacto, ev.telefono].filter(String).join(' · '));
@@ -1447,7 +1447,7 @@ function calSync_(ev) {
     var propio = calendario_(), dest = calDestino_();
     var previoCal = calPorId_(ev.gcalCal) || propio, e = eventoEn_(previoCal, ev.gcal);
     if (ev.estado === 'CANCELADO') { if (e) e.deleteEvent(); ev.gcal = ''; ev.gcalCal = ''; return 'ok'; }
-    var titulo = (ev.estado === 'REALIZADO' ? '✓ ' : ev.estado === 'PROGRAMADO' ? '(por confirmar) ' : '') + ev.titulo;
+    var titulo = (ev.estado === 'REALIZADO' ? '✓ ' : '') + ev.titulo;   // 1.13.1: sin «(por confirmar)»; la aprobación se hace en la app
     var conHora = ev.inicio === ev.fin && !!ev.hora;
     var ini, fin;
     if (conHora) {
