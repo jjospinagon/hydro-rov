@@ -40,6 +40,8 @@ const grupoDe = (cat) => { const c = catsG().find((x) => x[0] === cat); return c
 /* ============================================================ números y fechas */
 const miles = (n) => String(Math.round(Math.abs(Number(n) || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const pesos = (n) => (Number(n) < -0.5 ? '−$' : '$') + miles(n);
+/* valor con centavos para los campos: la parte entera se trunca (no se redondea), si no 69.663,86 se mostraba 69.664,86 */
+const milesC = (n) => { const c = Math.round(Math.abs(Number(n) || 0) * 100), e = Math.floor(c / 100), f = c % 100; return String(e).replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (f ? ',' + String(f).padStart(2, '0') : ''); };
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 /* lee "1.234.567", "1234567,5", "$ 1.200" */
 function num(s) {
@@ -83,12 +85,12 @@ const saldo = (d) => (d.anulado ? 0 : r2(d.neto - d.pagado));
    gasto sabe cuánto se le debe todavía al socio. */
 let deudaCache = null;
 function deudasSocio() {
-  const firma = K.docs.length + ':' + K.movs.length + ':' + K.cuentas.length + ':' + K.docs.reduce((s, d) => s + (d.pagado || 0) + (d.anulado ? 1 : 0), 0) + ':' + K.movs.reduce((s, m) => s + (m.valor || 0), 0);
+  const firma = K.docs.map((d) => d.id + (d.ver || '') + (d.anulado ? 'a' : '') + (d.pagos || []).map((p) => p.cuenta + p.valor + (p.aporte ? 'x' : '')).join()).join('|') + '#' + K.movs.map((m) => m.id + m.valor + m.cuenta + m.destino).join() + '#' + K.cuentas.map((c) => c.id + c.tipo).join();
   if (deudaCache && deudaCache.firma === firma) return deudaCache;
   const porDoc = new Map(), porSocio = new Map(), F = flujos();
   K.cuentas.filter((c) => c.tipo === 'SOCIO').forEach((c) => {
-    let devuelto = F.filter((f) => f.cuenta === c.id && f.valor > 0).reduce((a, f) => a + f.valor, 0) + Math.max(0, c.saldoIni || 0);
-    const pagos = F.filter((f) => f.cuenta === c.id && f.valor < 0 && f.doc && f.doc.clase === 'GASTO' && !f.doc.anulado);
+    let devuelto = F.filter((f) => f.cuenta === c.id && f.valor > 0 && !f.implicito).reduce((a, f) => a + f.valor, 0) + Math.max(0, c.saldoIni || 0);
+    const pagos = F.filter((f) => f.cuenta === c.id && f.valor < 0 && f.doc && f.doc.clase === 'GASTO' && !f.doc.anulado && !(f.pago && f.pago.aporte));
     let tot = 0;
     pagos.forEach((f) => { const v = -f.valor, cub = Math.min(v, devuelto); devuelto -= cub; const debe = r2(v - cub); if (debe > 0.5) { porDoc.set(f.doc.id, r2((porDoc.get(f.doc.id) || 0) + debe)); tot += debe; } });
     porSocio.set(c.id, r2(tot));
@@ -97,7 +99,9 @@ function deudasSocio() {
   return deudaCache;
 }
 const debeSocio = (d) => (d.anulado || d.clase !== 'GASTO' ? 0 : deudasSocio().porDoc.get(d.id) || 0);
-const socioDe = (d) => { const p = (d.pagos || []).find((x) => (cuenta(x.cuenta) || {}).tipo === 'SOCIO'); return p ? cuenta(p.cuenta) : null; };
+const socioDe = (d) => { const p = (d.pagos || []).find((x) => (cuenta(x.cuenta) || {}).tipo === 'SOCIO' && !x.aporte) || (d.pagos || []).find((x) => (cuenta(x.cuenta) || {}).tipo === 'SOCIO'); return p ? cuenta(p.cuenta) : null; };
+/* cómo se lee un pago: de qué cuenta salió y, si fue de un socio, si se le devuelve o no */
+const pagoTxt = (p) => { const c = cuenta(p.cuenta) || {}; return c.tipo === 'SOCIO' ? (p.aporte ? 'Aporte de ' + nomSocio(c) + ' (no se devuelve)' : 'Préstamo de ' + nomSocio(c) + ' (se le devuelve)') : c.nombre || ''; };
 const corto = (n) => String(n || '').replace(/^Bolsillo\s+/i, '').split(/\s+/).slice(0, 3).join(' ');
 const nomSocio = (c) => (esCompartido(c) ? 'los dos socios' : corto((c || {}).socio || (c || {}).nombre));
 const porPagarDoc = (d) => r2(saldo(d) + debeSocio(d));
@@ -108,8 +112,13 @@ const cuenta = (id) => K.cuentas.find((c) => c.id === id);
 /* todos los movimientos de dinero, cada uno con su efecto en una cuenta */
 function flujos() {
   const L = [];
-  K.docs.forEach((d) => (d.pagos || []).forEach((p) => L.push({ fecha: p.fecha, cuenta: p.cuenta, valor: d.clase === 'INGRESO' ? p.valor : -p.valor, ref: d.id, doc: d, pago: p,
-    det: (d.clase === 'INGRESO' ? 'Recaudo · ' : 'Pago · ') + d.tercero, sub: d.concepto || d.categoria, clase: d.clase === 'INGRESO' ? 'REC' : 'PAG' })));
+  K.docs.forEach((d) => (d.pagos || []).forEach((p) => {
+    L.push({ fecha: p.fecha, cuenta: p.cuenta, valor: d.clase === 'INGRESO' ? p.valor : -p.valor, ref: d.id, doc: d, pago: p,
+      det: (d.clase === 'INGRESO' ? 'Recaudo · ' : 'Pago · ') + d.tercero, sub: d.concepto || d.categoria, clase: d.clase === 'INGRESO' ? 'REC' : 'PAG' });
+    // pago que un socio hizo con su dinero y que NO se le devuelve: es un aporte a la empresa, así su bolsillo no queda con deuda
+    if (p.aporte && d.clase === 'GASTO' && !d.anulado && (cuenta(p.cuenta) || {}).tipo === 'SOCIO') L.push({ fecha: p.fecha, cuenta: p.cuenta, valor: p.valor, ref: d.id, doc: d, pago: p, implicito: true,
+      det: 'Aporte de socios · ' + nomSocio(cuenta(p.cuenta)), sub: 'Pagó ' + d.tercero + ' · no se le devuelve', clase: 'APORTE' });
+  }));
   K.movs.forEach((m) => {
     const [n, s] = MV[m.tipo] || ['Movimiento', 0];
     if (m.tipo === 'TRANSFERENCIA' || m.tipo === 'REEMBOLSO') {
@@ -733,7 +742,7 @@ function ivaDe(d) {
   if (!(d.iva > 0.5)) return { sel: 'NO', valor: d.base || 0 };
   return { sel: 'MANUAL', valor: d.base || 0 };
 }
-const money = (k, v, l, extra = '') => `<label class="campo ${extra}"><span>${l}</span><input data-m="${k}" inputmode="decimal" value="${v ? miles(v) + (Math.round(v) !== v ? ',' + String(Math.round((v % 1) * 100)).padStart(2, '0') : '') : ''}" placeholder="$0"></label>`;
+const money = (k, v, l, extra = '') => `<label class="campo ${extra}"><span>${l}</span><input data-m="${k}" inputmode="decimal" value="${v ? milesC(v) : ''}" placeholder="$0"></label>`;
 const deEmpresa = (c) => c.tipo !== 'SOCIO' && c.activa !== false;
 const hayCuentaEmpresa = () => K.cuentas.some(deEmpresa);
 const cuentaEmpresa = () => { const L = K.cuentas.filter(deEmpresa); return ((L.find((c) => c.tipo === 'BANCO') || L[0]) || {}).id || ''; };
@@ -780,15 +789,16 @@ function abrirDoc(d0) {
         <label class="campo w2"><span>Vida útil (meses)</span><input data-k="act.vida" inputmode="numeric" value="${esc(String((d.activo || {}).vida || 60))}"></label></div>` : ''}
       ${nuevo ? `<div class="ct-pagoi"><div class="lb">${ing ? '¿Ya se recibió el pago?' : '¿Cómo se pagó?'}</div><div class="chips seg${ing ? '' : ' ct-forma3'}" id="ct-forma">${ing
           ? '<button type="button" class="chip" data-forma="contado">Ya se recibió el pago</button><button type="button" class="chip" data-forma="credito">Queda por cobrar</button>'
-          : `<button type="button" class="chip" data-forma="contado"${hayCuentaEmpresa() ? '' : ' disabled title="Aún no hay cuenta de la empresa (banco, caja o billetera)"'}>Pagó la empresa</button><button type="button" class="chip" data-forma="socio">Préstamo de un socio</button><button type="button" class="chip" data-forma="credito">Por pagar al proveedor</button>`}</div>
+          : `<button type="button" class="chip" data-forma="contado"${hayCuentaEmpresa() ? '' : ' disabled title="Aún no hay cuenta de la empresa (banco, caja o billetera)"'}>Pagó la empresa</button><button type="button" class="chip" data-forma="socio">Lo pagó un socio</button><button type="button" class="chip" data-forma="credito">Por pagar al proveedor</button>`}</div>
         <div class="frm" id="ct-fc"><label class="campo w2"><span>${ing ? 'Cuenta donde entró' : 'Pagado desde la cuenta'}</span><select data-p="cuenta">${ing ? optCuentas(cuentaDefecto(false)) : optCuentas(cuentaEmpresa(), deEmpresa)}</select></label><label class="campo w2"><span>Fecha del pago</span><input type="date" data-p="fecha" value="${esc(d.fecha)}"></label></div>
         ${ing ? '' : `<div class="frm" id="ct-fs"><label class="campo w2"><span>Socio que puso el dinero</span><select data-p="socio">${optCuentas(socioDefecto(), (c) => c.tipo === 'SOCIO')}</select></label><label class="campo w2"><span>Fecha en que lo pagó</span><input type="date" data-p="fecha-s" value="${esc(d.fecha)}"></label>
-          <p class="ayuda-c w4" style="margin:0">Queda como <b>préstamo del socio a la empresa</b>, por pagar: se le devuelve con las utilidades (Cuentas y movimientos → Reembolso a un socio).</p></div>`}
+          <div class="campo w4"><span>¿Se le debe devolver?</span><div class="chips seg ct-deb" id="ct-deb"><button type="button" class="chip on" data-deb="si">Sí, es un préstamo</button><button type="button" class="chip" data-deb="no">No, es un aporte</button></div></div>
+          <p class="ayuda-c w4" style="margin:0" id="ct-debh"></p></div>`}
         <div class="frm" id="ct-fv"><label class="campo w2"><span>Vence</span><input type="date" data-k="vence" value="${esc(d.vence || masDias(d.fecha, 30))}"></label></div></div>`
       : `<div class="frm"><label class="campo w2"><span>Vence</span><input type="date" data-k="vence" value="${esc(d.vence || '')}"></label></div>
         <div class="ct-pagos"><h4>${ing ? 'Pagos recibidos' : 'Pagos hechos'} <small>${pesos(d.pagado)} de ${pesos(d.neto)}</small></h4>
         ${!ing && debeSocio(d) > 0.5 ? `<div class="ct-debe"><span><b>Préstamo de ${esc(nomSocio(socioDe(d)))}: se le debe ${pesos(debeSocio(d))}</b><small>Lo pagó con su dinero para la empresa; se le devuelve con las utilidades.</small></span>${hayCuentaEmpresa() ? `<button type="button" class="btn xs" data-x="reembolsar">Devolver al socio</button>` : ''}</div>` : ''}
-        ${(d.pagos || []).map((p) => `<div class="ct-pg"><span><b>${pesos(p.valor)}</b><small>${esc(fC(p.fecha))} · ${(cuenta(p.cuenta) || {}).tipo === 'SOCIO' ? 'Préstamo de ' + esc(nomSocio(cuenta(p.cuenta))) + ' (lo pagó de su bolsillo)' : esc((cuenta(p.cuenta) || {}).nombre || '')}${p.ref ? ' · ' + esc(p.ref) : ''}</small></span><button type="button" class="btn xs fant peligro" data-x="pago-quitar" data-p="${esc(p.id)}" aria-label="Quitar pago">${ico('x')}</button></div>`).join('') || '<p class="mut">Sin pagos todavía.</p>'}
+        ${(d.pagos || []).map((p) => `<div class="ct-pg"><span><b>${pesos(p.valor)}</b><small>${esc(fC(p.fecha))} · ${esc(pagoTxt(p))}${p.ref ? ' · ' + esc(p.ref) : ''}</small></span><button type="button" class="btn xs" data-x="pago-editar" data-p="${esc(p.id)}">${ico('lapiz')}<span class="tx">Editar</span></button><button type="button" class="btn xs fant peligro" data-x="pago-quitar" data-p="${esc(p.id)}" aria-label="Quitar pago">${ico('x')}</button></div>`).join('') || '<p class="mut">Sin pagos todavía.</p>'}
         ${saldo(d) > 0.5 && !d.anulado ? `<button type="button" class="btn sm" data-x="pagar">${ico('mas')}${ing ? 'Registrar pago recibido' : 'Registrar pago'}</button>` : ''}</div>`}
       <label class="campo"><span>Notas</span><textarea data-k="nota" rows="2">${esc(d.nota || '')}</textarea></label>
       ${!nuevo ? `<label class="chk"><input type="checkbox" data-k="anulado"${d.anulado ? ' checked' : ''}><span>Anulado (no cuenta en informes; se conserva el registro)</span></label>` : ''}
@@ -796,7 +806,8 @@ function abrirDoc(d0) {
     </div>
     <div class="mf">${nuevo ? '' : `<button class="btn peligro ct-del" data-x="eliminar" aria-label="Eliminar">${ico('basura')}<span class="tx">Eliminar</span></button><span style="flex:1"></span>`}<button class="btn" data-x="cerrar">Cancelar</button><button class="btn pri" data-x="guardar">${nuevo ? 'Guardar' : 'Guardar cambios'}</button></div>`);
   md.classList.add('ct-md');
-  const st = { archivo: null, forma: ing ? 'credito' : hayCuentaEmpresa() ? 'contado' : K.cuentas.some((c) => c.tipo === 'SOCIO') ? 'socio' : 'credito' };
+  const st = { archivo: null, aporte: false, forma: ing ? 'credito' : hayCuentaEmpresa() ? 'contado' : K.cuentas.some((c) => c.tipo === 'SOCIO') ? 'socio' : 'credito' };
+  const deb = () => { md.querySelectorAll('[data-deb]').forEach((b) => b.classList.toggle('on', (b.dataset.deb === 'no') === st.aporte)); const h = md.querySelector('#ct-debh'); if (h) h.innerHTML = st.aporte ? 'Queda como <b>aporte del socio a la empresa</b>: el gasto queda pagado y no se le devuelve.' : 'Queda como <b>préstamo del socio a la empresa</b>, por pagar: se le devuelve con las utilidades (Cuentas y movimientos → Reembolso a un socio).'; };
   if (ing && !K.cuentas.length) { const c = md.querySelector('[data-forma="contado"]'); if (c) c.disabled = true; }
   const leer = () => {
     md.querySelectorAll('[data-k]').forEach((i) => { const k = i.dataset.k; if (k.startsWith('act.')) return; d[k] = i.type === 'checkbox' ? i.checked : i.value; });
@@ -814,10 +825,10 @@ function abrirDoc(d0) {
   };
   const totales = () => { leer(); $('#ct-tot').innerHTML = `<span>Antes de IVA <b>${pesos(d.base)}</b></span><span>IVA <b>${pesos(d.iva)}</b></span>${d.otros ? `<span>Otros impuestos <b>${pesos(d.otros)}</b></span>` : ''}<span>Total <b>${pesos(d.total)}</b></span>${d.retTotal ? `<span>Retenciones <b>−${pesos(d.retTotal)}</b></span><span class="n">${ing ? 'Neto a recibir' : 'Neto a pagar'} <b>${pesos(d.neto)}</b></span>` : ''}`; };
   const forma = () => { md.querySelectorAll('[data-forma]').forEach((b) => b.classList.toggle('on', b.dataset.forma === st.forma)); const c = md.querySelector('#ct-fc'), v = md.querySelector('#ct-fv'), so = md.querySelector('#ct-fs'); if (c) c.classList.toggle('hide', st.forma !== 'contado'); if (so) so.classList.toggle('hide', st.forma !== 'socio'); if (v) v.classList.toggle('hide', st.forma !== 'credito'); };
-  totales(); forma();
+  totales(); forma(); deb();
   md.addEventListener('input', (e) => { if (e.target.matches('[data-m]')) totales(); if (e.target.matches('[data-k="fecha"]')) { ['fecha', 'fecha-s'].forEach((k) => { const p = md.querySelector(`[data-p="${k}"]`); if (p) p.value = e.target.value; }); } });
   md.addEventListener('change', (e) => {
-    if (e.target.matches('[data-m]')) { const v = num(e.target.value); e.target.value = v ? miles(v) + (Math.round(v) !== v ? ',' + String(Math.round((v % 1) * 100)).padStart(2, '0') : '') : ''; totales(); }
+    if (e.target.matches('[data-m]')) { const v = num(e.target.value); e.target.value = v ? milesC(v) : ''; totales(); }
     if (e.target.matches('[data-k="ivaSel"]')) { md.querySelector('.ct-ivam').classList.toggle('hide', e.target.value !== 'MANUAL'); totales(); }
     if (e.target.matches('[data-k="categoria"]') && !ing) md.querySelector('#ct-act').classList.toggle('hide', grupoDe(e.target.value) !== 'ACTIVO');
     if (e.target.matches('[data-k="tercero"]')) { const t = T.find(([n]) => n === e.target.value); const nit = md.querySelector('[data-k="nit"]'); if (t && !nit.value) nit.value = t[1] || ''; }
@@ -829,9 +840,11 @@ function abrirDoc(d0) {
   });
   md.addEventListener('click', async (e) => {
     const f = e.target.closest('[data-forma]'); if (f) { st.forma = f.dataset.forma; forma(); return; }
+    const db = e.target.closest('[data-deb]'); if (db) { st.aporte = db.dataset.deb === 'no'; deb(); return; }
     const b = e.target.closest('[data-x]'); if (!b) return;
     const x = b.dataset.x;
     if (x === 'cerrar') return cerrarModal();
+    if (x === 'pago-editar') { const p = (d.pagos || []).find((y) => y.id === b.dataset.p); if (p) editarPago(d0, p); return; }
     if (x === 'a-importar') { cerrarModal(); return importar(d.clase); }
     if (x === 'ret') { b.parentNode.classList.toggle('open'); return; }
     if (x === 'sop-ver') return verSoporte(d.id);
@@ -856,7 +869,7 @@ function abrirDoc(d0) {
       if (!ing && nuevo && !st.archivo && !d.sinSoporte) return HR.toast('Cargue la foto o el PDF del soporte, o marque «Registrar sin soporte».', 'err');
       const q = { doc: Object.assign({}, d, { vence: nuevo && st.forma !== 'credito' ? '' : d.vence }) };
       if (nuevo && st.forma === 'contado') { q.pagoInicial = { fecha: md.querySelector('[data-p="fecha"]').value || d.fecha, cuenta: md.querySelector('[data-p="cuenta"]').value, valor: d.neto }; if (!q.pagoInicial.cuenta) return HR.toast('Elija la cuenta de la empresa desde la que se pagó.', 'err'); }
-      if (nuevo && st.forma === 'socio') { const so = md.querySelector('[data-p="socio"]').value; if (!so) return HR.toast('Elija el socio que puso el dinero.', 'err'); q.pagoInicial = { fecha: md.querySelector('[data-p="fecha-s"]').value || d.fecha, cuenta: so, valor: d.neto }; }
+      if (nuevo && st.forma === 'socio') { const so = md.querySelector('[data-p="socio"]').value; if (!so) return HR.toast('Elija el socio que puso el dinero.', 'err'); q.pagoInicial = { fecha: md.querySelector('[data-p="fecha-s"]').value || d.fecha, cuenta: so, valor: d.neto, aporte: st.aporte }; }
       b.disabled = true;
       const pr = HR.progreso(st.archivo ? 'Guardando y subiendo el soporte a Drive…' : 'Guardando…'); pr.set(0.3);
       try {
@@ -903,16 +916,54 @@ function pagar(id) {
   const md = abrirModal(`<div class="mh"><h3>${ing ? 'Pago recibido' : 'Registrar pago'} · ${esc(d.id)}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
     <div class="mb"><p class="ct-pagt"><b>${esc(d.tercero)}</b><span>${esc(d.concepto || d.categoria)} · saldo ${pesos(s)}</span></p>
       <div class="frm"><label class="campo w2"><span>Valor</span><input data-v inputmode="decimal" value="${miles(s)}"></label><label class="campo w2"><span>Fecha</span><input type="date" data-f value="${hoy()}"></label>
-      <label class="campo w2"><span>${ing ? 'Cuenta donde entró' : 'Pagado desde'}</span><select data-c>${optCuentas(cuentaDefecto(false))}</select></label><label class="campo w2"><span>Referencia (opcional)</span><input data-r placeholder="Ej.: transferencia, comprobante"></label></div></div>
+      <label class="campo w2"><span>${ing ? 'Cuenta donde entró' : 'Pagado desde'}</span><select data-c>${ing ? optCuentas(cuentaDefecto(false)) : optCuentasG(cuentaDefecto(false))}</select></label><label class="campo w2"><span>Referencia (opcional)</span><input data-r placeholder="Ej.: transferencia, comprobante"></label>
+      ${ing ? '' : debCampo(false)}</div></div>
     <div class="mf"><button class="btn" data-x="cerrar">Cancelar</button><button class="btn pri" data-x="ok">Registrar</button></div>`);
+  if (!ing) debEnlazar(md, '[data-c]');
   md.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-x]'); if (!b) return;
     if (b.dataset.x === 'cerrar') return cerrarModal();
     b.disabled = true;
     try {
-      const r = await HR.apiOk('contPago', { id, pago: { valor: num(md.querySelector('[data-v]').value), fecha: md.querySelector('[data-f]').value, cuenta: md.querySelector('[data-c]').value, ref: md.querySelector('[data-r]').value } });
+      const r = await HR.apiOk('contPago', { id, pago: { valor: num(md.querySelector('[data-v]').value), fecha: md.querySelector('[data-f]').value, cuenta: md.querySelector('[data-c]').value, ref: md.querySelector('[data-r]').value, aporte: debLeer(md) } });
       reemplazar(K.docs, r.doc); cerrarModal(); pintar();
       HR.toast(estado(r.doc) === 'PAGADO' ? `<b>${esc(id)}</b> quedó pagado.` : `Abono registrado. Saldo ${pesos(saldo(r.doc))}.`, 'ok');
+    } catch (err) { HR.toast(esc(err.message), 'err'); b.disabled = false; }
+  });
+}
+/* ---------- pagos que salieron del bolsillo de un socio: ¿se le debe o es un aporte? (1.13.6) */
+const optCuentasG = (sel) => {
+  const g = (l, f) => { const o = optCuentas(sel, f); return o ? `<optgroup label="${esc(l)}">${o}</optgroup>` : ''; };
+  return g('Bolsillos de los socios', (c) => c.tipo === 'SOCIO') + g('Cuentas de la empresa', (c) => c.tipo !== 'SOCIO');
+};
+const debCampo = (aporte) => `<div class="campo w4 ct-debc"><span>¿Se le debe devolver al socio?</span><div class="chips seg ct-deb"><button type="button" class="chip${aporte ? '' : ' on'}" data-deb="si">Sí, es un préstamo</button><button type="button" class="chip${aporte ? ' on' : ''}" data-deb="no">No, es un aporte</button></div><small class="mut">Préstamo: queda por pagar al socio y se le devuelve con las utilidades. Aporte: el gasto queda pagado y no se le devuelve.</small></div>`;
+const debLeer = (md) => { const c = md.querySelector('.ct-debc'); return !!(c && !c.classList.contains('hide') && c.querySelector('[data-deb="no"].on')); };
+function debEnlazar(md, sel) {
+  const ver = () => { const c = cuenta(md.querySelector(sel).value), w = md.querySelector('.ct-debc'); if (w) w.classList.toggle('hide', !c || c.tipo !== 'SOCIO'); };
+  md.querySelector(sel).addEventListener('change', ver); ver();
+  md.addEventListener('click', (e) => { const b = e.target.closest('[data-deb]'); if (!b) return; md.querySelectorAll('[data-deb]').forEach((x) => x.classList.toggle('on', x === b)); });
+}
+function editarPago(d0, p) {
+  const d = K.docs.find((x) => x.id === d0.id) || d0, ing = d.clase === 'INGRESO';
+  const md = abrirModal(`<div class="mh"><h3>Editar pago · ${esc(d.id)}</h3><button class="btn xs fant" data-x="volver" aria-label="Volver">${ico('x')}</button></div>
+    <div class="mb"><p class="ct-pagt"><b>${esc(d.tercero)}</b><span>${esc(d.concepto || d.categoria)} · neto ${pesos(d.neto)}</span></p>
+      <div class="frm"><label class="campo w4"><span>${ing ? 'Cuenta donde entró' : '¿De dónde salió la plata?'}</span><select data-c>${ing ? optCuentas(p.cuenta) : optCuentasG(p.cuenta)}</select></label>
+      ${ing ? '' : debCampo(!!p.aporte)}
+      <label class="campo w2"><span>Valor</span><input data-v inputmode="decimal" value="${esc(milesC(p.valor))}"></label><label class="campo w2"><span>Fecha</span><input type="date" data-f value="${esc(p.fecha)}"></label>
+      <label class="campo w4"><span>Referencia (opcional)</span><input data-r value="${esc(p.ref || '')}" placeholder="Ej.: transferencia, comprobante"></label></div>
+      <p class="mut" style="margin-top:4px">Si el gasto todavía no se ha pagado (queda por pagar al proveedor), vuelva y quite el pago con la ✕.</p></div>
+    <div class="mf"><button class="btn" data-x="volver">Cancelar</button><button class="btn pri" data-x="ok">Guardar el pago</button></div>`);
+  if (!ing) debEnlazar(md, '[data-c]');
+  md.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-x]'); if (!b) return;
+    if (b.dataset.x === 'volver') return abrirDoc(d);
+    const v = num(md.querySelector('[data-v]').value);
+    if (!(v > 0)) return HR.toast('Escriba el valor del pago.', 'err');
+    b.disabled = true;
+    try {
+      const r = await HR.apiOk('contPagoEditar', { id: d.id, pagoId: p.id, pago: { cuenta: md.querySelector('[data-c]').value, valor: v, fecha: md.querySelector('[data-f]').value, ref: md.querySelector('[data-r]').value, aporte: debLeer(md) } });
+      reemplazar(K.docs, r.doc); pintar(); abrirDoc(r.doc);
+      HR.toast(`Pago de <b>${esc(d.id)}</b> actualizado: ${esc(pagoTxt(r.doc.pagos.find((y) => y.id === p.id) || {}))}.`, 'ok');
     } catch (err) { HR.toast(esc(err.message), 'err'); b.disabled = false; }
   });
 }
@@ -1028,8 +1079,8 @@ async function cuentasBase() {
    1) Se descarga el formato (hoja de datos con listas desplegables, hoja «Listas» y hoja «Instrucciones»).
    2) Se carga el archivo diligenciado: se revisa fila por fila en la app (errores y posibles duplicados) y se importa
       todo en un solo envío; el servidor vuelve a validar y, si una fila falla, no guarda ninguna. */
-const FORMAS = [['EMPRESA', 'Pagó la empresa'], ['SOCIO', 'Préstamo de un socio'], ['CREDITO', 'Por pagar al proveedor']];
-const leerForma = (t) => { const k = clave(String(t == null ? '' : t)); if (!k) return ''; if (/prestamo|socio|bolsillo/.test(k)) return 'SOCIO'; if (/empresa|caja|banco/.test(k)) return 'EMPRESA'; if (/pagar|pendiente|credito|proveedor/.test(k)) return 'CREDITO'; return null; };
+const FORMAS = [['EMPRESA', 'Pagó la empresa'], ['SOCIO', 'Préstamo de un socio'], ['APORTE', 'Aporte de un socio (no se devuelve)'], ['CREDITO', 'Por pagar al proveedor']];
+const leerForma = (t) => { const k = clave(String(t == null ? '' : t)); if (!k) return ''; if (/aporte/.test(k)) return 'APORTE'; if (/prestamo|socio|bolsillo/.test(k)) return 'SOCIO'; if (/empresa|caja|banco/.test(k)) return 'EMPRESA'; if (/pagar|pendiente|credito|proveedor/.test(k)) return 'CREDITO'; return null; };
 const COLS = {
   GASTO: [['fecha', 'Fecha', 'fecha', 1], ['tercero', 'Proveedor', 'txt', 1], ['nit', 'NIT o cédula', 'txt'], ['categoria', 'Categoría', 'cat', 1], ['concepto', 'Concepto', 'txt'],
     ['numero', 'No. factura', 'txt'], ['tipoSoporte', 'Tipo de soporte', 'sop'], ['valor', 'Valor', 'num', 1], ['ivaModo', 'IVA', 'iva'], ['ivaValor', 'Valor del IVA', 'num'], ['otros', 'Otros impuestos', 'num'],
@@ -1047,8 +1098,8 @@ const AYUDA_COL = {
   ivaModo: 'Elija de la lista: No tiene IVA · Ya incluye IVA del 19 % (o 5 %) · Más IVA del 19 % (o 5 %), que se suma · Escribir el valor del IVA. Vacío = no tiene IVA.',
   ivaValor: 'Solo si en IVA eligió «Escribir el valor del IVA»: el IVA en pesos.', otros: 'Impoconsumo u otros impuestos.',
   'r.fuente': 'Retención en la fuente.', 'r.iva': 'ReteIVA.', 'r.ica': 'ReteICA.', 'r.estampillas': 'Estampillas que descuenta la entidad.', 'r.otras': 'Otros descuentos.',
-  forma: 'Elija: «Pagó la empresa» (de una cuenta o caja de la empresa) · «Préstamo de un socio» (lo pagó un socio con su dinero; queda por devolverle) · «Por pagar al proveedor».',
-  cuenta: 'Pagó la empresa: la cuenta o caja. Préstamo de un socio: su bolsillo o el compartido (también sirve el nombre del socio). Por pagar: déjela vacía.', fechaPago: 'Vacío = la misma fecha del documento.', vence: 'Fecha de vencimiento, si queda pendiente.',
+  forma: 'Elija: «Pagó la empresa» (de una cuenta o caja de la empresa) · «Préstamo de un socio» (lo pagó un socio con su dinero; queda por devolverle) · «Aporte de un socio (no se devuelve)» · «Por pagar al proveedor».',
+  cuenta: 'Pagó la empresa: la cuenta o caja. Préstamo o aporte de un socio: su bolsillo o el compartido (también sirve el nombre del socio). Por pagar: déjela vacía.', fechaPago: 'Vacío = la misma fecha del documento.', vence: 'Fecha de vencimiento, si queda pendiente.',
   cotId: 'Código de la cotización (COT-AAAA-NNN), si es de un trabajo.', motivoSin: 'Si no hay soporte, escriba el motivo. El soporte se carga después desde la app.', nota: 'Opcional.'
 };
 const libsImp = {};
@@ -1083,7 +1134,7 @@ async function descargarFormato(clase) {
     const I = [['Cómo diligenciar el formato de ' + nombreClase(clase).toLowerCase() + ' de HYDRO-ROV'], [],
       ['1. Escriba un registro por fila en la hoja «' + nombreClase(clase) + '», desde la fila 2. Las columnas con * son obligatorias.'],
       ['2. Categoría, cuenta, tipo de soporte y cotización tienen lista desplegable (vienen de la hoja «Listas»).'],
-      ['3. ' + (ing ? 'Si escribe la cuenta, el registro queda pagado por el valor neto en esa fecha de pago. Si la deja vacía, queda por cobrar.' : 'Forma de pago: «Pagó la empresa» (escriba la cuenta o caja), «Préstamo de un socio» (escriba su bolsillo o el compartido: queda por devolverle con las utilidades) o «Por pagar al proveedor».')],
+      ['3. ' + (ing ? 'Si escribe la cuenta, el registro queda pagado por el valor neto en esa fecha de pago. Si la deja vacía, queda por cobrar.' : 'Forma de pago: «Pagó la empresa» (escriba la cuenta o caja), «Préstamo de un socio» (escriba su bolsillo o el compartido: queda por devolverle con las utilidades), «Aporte de un socio (no se devuelve)» o «Por pagar al proveedor».')],
       ['4. Valores en pesos, sin el signo $. Fechas en formato dd/mm/aaaa.'],
       ['   IVA: en «Valor» escriba lo que dice la factura y en «IVA» diga cómo viene: si el valor ya trae el IVA, elija «Ya incluye IVA del 19 %»; si el IVA va aparte, «Más IVA del 19 %»; si no tiene, «No tiene IVA».'],
       ['5. Guarde el archivo y cárguelo en la app (Contabilidad → ' + nombreClase(clase) + ' → Importar desde Excel). La app le muestra cada fila antes de guardar.'],
@@ -1192,7 +1243,7 @@ async function leerArchivo(file, clase) {
       || (socio ? K.cuentas.find((x) => x.tipo === 'SOCIO' && (clave(x.socio || '') === clave(t) || (esCompartido(x) && /compartid|los dos|ambos/.test(clave(t))))) : null);
     let c = null;
     if (fo === 'CREDITO') c = null;
-    else if (fo === 'SOCIO') { if (!cu) err.push('diga qué socio puso el dinero (su bolsillo o el compartido)'); else { c = buscarCu(cu, true); if (!c) err.push(`«${cu}» no es un bolsillo de socio`); } }
+    else if (fo === 'SOCIO' || fo === 'APORTE') { if (!cu) err.push('diga qué socio puso el dinero (su bolsillo o el compartido)'); else { c = buscarCu(cu, true); if (!c) err.push(`«${cu}» no es un bolsillo de socio`); } }
     else if (fo === 'EMPRESA') {
       const emp = K.cuentas.filter(deEmpresa);
       if (!emp.length) err.push('aún no hay cuenta ni caja de la empresa: use «Préstamo de un socio»');
@@ -1201,7 +1252,8 @@ async function leerArchivo(file, clase) {
     } else if (cu) { c = buscarCu(cu, false) || buscarCu(cu, true); if (!c) err.push(`cuenta «${cu}» no existe`); }
     if (c) {
       const fp = fechaDe(v('fechaPago'), X); if (fp === null) err.push('fecha de pago no válida');
-      pago = { cuenta: c.id, fecha: fp || d.fecha, nombre: c.tipo === 'SOCIO' ? 'Préstamo de ' + nomSocio(c) : c.nombre, socio: c.tipo === 'SOCIO' };
+      const ap = fo === 'APORTE' && c.tipo === 'SOCIO';
+      pago = { cuenta: c.id, fecha: fp || d.fecha, aporte: ap, nombre: c.tipo === 'SOCIO' ? (ap ? 'Aporte de ' : 'Préstamo de ') + nomSocio(c) : c.nombre, socio: c.tipo === 'SOCIO' && !ap };
     }
     const dup = !err.length && K.docs.some((x) => x.clase === clase && !x.anulado && x.fecha === d.fecha && clave(x.tercero) === clave(d.tercero) && Math.abs(x.total - d.total) < 1 && (x.numero || '') === d.numero);
     out.push({ fila, doc: d, pago, err, dup });
@@ -1260,7 +1312,7 @@ function importar(clase) {
     const van = st.filas.filter((r) => !r.err.length && (!r.dup || st.dups));
     b.disabled = true; const pr = HR.progreso(`Importando ${van.length} registros…`); pr.set(0.5);
     try {
-      const r = await HR.api('contImportar', { clase, filas: van.map((x) => ({ fila: x.fila, doc: x.doc, pago: x.pago ? { cuenta: x.pago.cuenta, fecha: x.pago.fecha } : null })) }, { timeout: 180000 });
+      const r = await HR.api('contImportar', { clase, filas: van.map((x) => ({ fila: x.fila, doc: x.doc, pago: x.pago ? { cuenta: x.pago.cuenta, fecha: x.pago.fecha, aporte: !!x.pago.aporte } : null })) }, { timeout: 180000 });
       if (!r.ok) {
         if (r.errores) { r.errores.forEach((x) => { const f = st.filas.find((y) => y.fila === x.fila); if (f) f.err.push(x.error); }); pintarPrev(); }
         throw new Error(r.error || 'No se pudo importar.');

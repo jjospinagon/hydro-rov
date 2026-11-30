@@ -887,7 +887,7 @@ body.light .est.ct-PAGADO{color:#047857}body.light .est.ct-VENCIDO{color:#b91c1c
 .ct-pagos{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
 .ct-pagos h4{font-size:13px;margin-bottom:8px;display:flex;gap:8px;flex-wrap:wrap}.ct-pagos h4 small{font-family:var(--mono);color:var(--mut);font-weight:500}
 .ct-pagos .mut{padding-bottom:8px}
-.ct-pg{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line)}.ct-pg span{flex:1;min-width:0}
+.ct-pg{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid var(--line)}.ct-pg > span{flex:1;min-width:0}
 .ct-pg b{font-family:var(--mono);font-size:13px}.ct-pg small{display:block;font-size:11.5px;color:var(--mut2)}
 .ct-pagos>.btn{margin-top:8px}
 .ct-aud{font-size:11.5px;margin-top:4px}
@@ -1112,3 +1112,8 @@ body.light .est.ct-SOCIO{color:#a9440f}
 .ct-kpis .kpi .s:has(.s2){white-space:normal;line-height:1.35}
 @media (max-width:640px){.chips.seg.ct-forma3{display:grid;grid-template-columns:1fr;border-radius:14px;width:100%}.chips.seg.ct-forma3 .chip{border-radius:10px;text-align:left;padding-left:14px}}
 .ct-pend em.SOCIO{color:#f2a57a}body.light .ct-pend em.SOCIO{color:#a9440f}
+/* ---------- 1.13.6: editar el pago (bolsillo y si se le debe al socio) */
+.ct-pg .btn.xs .tx{margin-left:2px}
+.ct-deb{flex-wrap:wrap;margin-top:2px}
+.ct-debc small{display:block;font-size:12px;margin-top:6px;line-height:1.4}
+@media (max-width:640px){.ct-pg .btn.xs .tx{display:none}.chips.seg.ct-deb{display:grid;grid-template-columns:1fr 1fr;border-radius:14px;width:100%}.chips.seg.ct-deb .chip{border-radius:10px}}
