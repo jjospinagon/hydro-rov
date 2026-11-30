@@ -68,6 +68,9 @@ body.light .marca .w .r{color:var(--navy)}
 .tarjeta h2{font-size:24px;letter-spacing:-.02em;font-weight:600}
 .tarjeta .sub{color:var(--mut);margin:6px 0 22px}
 .paso{display:none}.paso.on{display:block;animation:entra .25s ease}
+.enl-olv{display:block;margin:14px auto 0;border:0;background:none;color:var(--acc);font-size:13px;cursor:pointer;padding:6px}.enl-olv:hover{text-decoration:underline}
+.inv-enl{font-family:var(--mono);font-size:12px;word-break:break-all;padding:10px 12px;border:1px dashed var(--line2);border-radius:10px;color:var(--mut);margin:10px 0 4px;user-select:all}
+.inv-ok{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:10px;background:var(--acc-t);margin-bottom:12px}.inv-ok .i{color:var(--acc);flex:none;margin-top:2px}
 @keyframes entra{from{opacity:0;transform:translateY(6px)}}
 .campo{display:block;margin-bottom:14px}
 .campo>span{display:block;font-size:12px;color:var(--mut);margin-bottom:6px;font-weight:500}
@@ -913,7 +916,7 @@ body.light .est.ct-PAGADO{color:#047857}body.light .est.ct-VENCIDO{color:#b91c1c
   .ct-cus{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ct-cu{padding:11px 12px}.ct-cu em{font-size:16px}
   .ct-catf{grid-template-columns:1fr auto}.ct-catf select{grid-column:1;grid-row:2}
 }
-@media (max-width:640px){.modal .mf .btn.ct-del{flex:0 0 auto}.modal .mf .btn.ct-del .tx{display:none}}
+@media (max-width:640px){.modal .mf.inv-mf .btn.pri{flex-basis:100%;order:3}.modal .mf .btn.ct-del{flex:0 0 auto}.modal .mf .btn.ct-del .tx{display:none}}
 @media (max-width:400px){.ct-cus{grid-template-columns:1fr}}
 @media (max-height:560px) and (orientation:landscape){
   .ct-kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:10px}.ct-kpis .kpi .v{font-size:15px}
@@ -955,3 +958,22 @@ button.chip[disabled]{opacity:.45;pointer-events:none}
 body.light .ag-rep{color:#92400e}
 .ub-it small{display:block;font-size:11px;color:var(--mut2);margin-top:2px}
 .ev-sat{height:32px;padding:0 12px;border-radius:8px;border:0;background:#fff;color:#0A2A4A;font:600 12.5px/1 inherit;font-family:inherit;box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer}
+
+/* ---------- trabajo en curso (1.13.0): barra, cursor, botón con giro y aviso flotante */
+@keyframes gira{to{transform:rotate(360deg)}}
+@keyframes barra-va{0%{left:-35%;width:35%}60%{left:100%;width:35%}100%{left:100%;width:35%}}
+#carga-barra{position:fixed;left:0;right:0;top:0;height:3px;z-index:200;overflow:hidden;pointer-events:none;opacity:0;transition:opacity .2s}
+#carga-barra.on{opacity:1}
+#carga-barra::before{content:'';position:absolute;top:0;bottom:0;left:-35%;width:35%;background:linear-gradient(90deg,transparent,var(--acc),var(--acc2),transparent);animation:barra-va 1.1s ease-in-out infinite}
+body.ocupado,body.ocupado *{cursor:progress!important}
+.cargando{pointer-events:none}
+.btn.cargando,button.cargando{opacity:.85;cursor:progress}
+.btn.cargando::before,button.cargando::before{content:'';width:15px;height:15px;flex:none;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:gira .7s linear infinite;box-sizing:border-box}
+.btn.cargando>svg.i,button.cargando>svg.i{display:none}
+button.cargando:not(.btn){display:inline-flex;align-items:center;justify-content:center;gap:6px}
+:not(button):not(.btn).cargando{opacity:.55;transition:opacity .15s}
+#carga-pill{position:fixed;left:50%;bottom:22px;transform:translate(-50%,12px);z-index:190;display:flex;align-items:center;gap:10px;padding:10px 16px;border-radius:999px;background:var(--card);border:1px solid var(--line2);box-shadow:var(--sh);font-size:13px;font-weight:500;color:var(--tx);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+#carga-pill.on{opacity:1;transform:translate(-50%,0)}
+#carga-pill i{width:16px;height:16px;border-radius:50%;border:2px solid var(--acc);border-right-color:transparent;animation:gira .7s linear infinite}
+@media (max-width:900px){#carga-pill{bottom:calc(18px + env(safe-area-inset-bottom))}}
+@media (prefers-reduced-motion:reduce){#carga-barra::before{animation-duration:2.4s}}

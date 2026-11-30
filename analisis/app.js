@@ -66,8 +66,63 @@ function confirmar(titulo, texto, boton = 'Confirmar', peligro = false) {
 function progreso(texto) {
   let el = document.createElement('div'); el.className = 'progreso'; el.innerHTML = `<div class="t">${esc(texto)}</div><div class="b"><i></i></div>`;
   document.body.appendChild(el);
-  return { set(p, t) { el.querySelector('i').style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + '%'; if (t) el.querySelector('.t').textContent = t; }, fin() { el.remove(); } };
+  const ocu = ocupar(), sigue = () => !!el;
+  return { set(p, t) { if (!el) return; el.querySelector('i').style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + '%'; if (t) el.querySelector('.t').textContent = t; }, fin() { if (!el) return; el.remove(); el = null; ocu(); }, sigue };
 }
+
+/* ============================================================ indicador de trabajo en curso (1.13.0)
+   Toda orden que va al servidor (y todo progreso() local) se ve: barra animada arriba, cursor de espera, el botón o
+   elemento que la disparó queda con un giro y bloqueado (no se puede volver a tocar hasta que termine) y, si tarda más de
+   un segundo, un aviso flotante «Guardando…/Cargando…». Se resuelve aquí, en un solo sitio, para que cubra toda la app. */
+const OCU = { n: 0, ult: null, t: 0, txt: '', tPill: null };
+const MARCABLE = 'button, a.btn, a[data-v], [data-accion], [data-ct], [data-tab], .inf, tr[data-doc], tr[data-id], [role="button"], label.btn';
+function anotarToque(e) {
+  const el = (e.submitter) || (e.target && e.target.closest ? e.target.closest(MARCABLE) : null);
+  if (el && !el.closest('#modal-doc .mh')) { OCU.ult = el; OCU.t = performance.now(); }
+}
+document.addEventListener('click', anotarToque, true);
+document.addEventListener('submit', anotarToque, true);
+/* un toque sobre algo que ya está trabajando no hace nada (evita los clics repetidos) */
+document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('.cargando'); if (b) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+const TXT_ACC = [[/^(login|activar)$/, 'Verificando…'], [/^(guardar|cot(Guardar|Crear)|cont(Doc|Pago|Mov|Cuenta|Cfg)|agendaGuardar|usuarioGuardar|crear|duplicar|cambiarClave)$/, 'Guardando…'],
+  [/(subir|Soporte$|Imagen$|videoTrozo|videoIniciar)/i, 'Subiendo a Drive…'], [/(eliminar|Eliminar|descartar|Quitar|borrar)/, 'Eliminando…'], [/(Export|emitir|Consecutivo)/, 'Generando…'],
+  [/(usuarioReiniciar|olvide)/, 'Enviando el correo…'], [/(contImportar)/, 'Importando…'], [/geocodificar/, 'Buscando…']];
+function textoAccion(a) { for (const [re, t] of TXT_ACC) if (re.test(a)) return t; return 'Cargando…'; }
+function pintarOcupado() {
+  const on = OCU.n > 0;
+  document.body.classList.toggle('ocupado', on);
+  let bar = document.getElementById('carga-barra');
+  if (on && !bar) { bar = document.createElement('div'); bar.id = 'carga-barra'; bar.setAttribute('role', 'progressbar'); bar.setAttribute('aria-label', 'Procesando'); document.body.appendChild(bar); }
+  if (bar) bar.classList.toggle('on', on);
+  clearTimeout(OCU.tPill);
+  const pill = document.getElementById('carga-pill');
+  if (!on) { if (pill) pill.classList.remove('on'); return; }
+  OCU.tPill = setTimeout(() => {
+    if (OCU.n <= 0 || document.querySelector('.progreso')) return;
+    let p = document.getElementById('carga-pill');
+    if (!p) { p = document.createElement('div'); p.id = 'carga-pill'; p.setAttribute('role', 'status'); p.setAttribute('aria-live', 'polite'); p.innerHTML = '<i></i><span></span>'; document.body.appendChild(p); }
+    p.querySelector('span').textContent = OCU.txt || 'Procesando…'; p.classList.add('on');
+  }, 900);
+}
+/* marca el trabajo en curso; devuelve la función que lo da por terminado */
+function ocupar(accion) {
+  OCU.n++; if (accion) OCU.txt = textoAccion(accion);
+  let el = OCU.ult && performance.now() - OCU.t < 1500 && document.contains(OCU.ult) ? OCU.ult : null;
+  if (el && (el.matches('input, select, textarea') || el.closest('#side') && !el.matches('a[data-v]'))) el = null;
+  if (el) {
+    el._oc = (el._oc || 0) + 1;
+    if (el._oc === 1) { el.classList.add('cargando'); el.setAttribute('aria-busy', 'true'); if (el.tagName === 'BUTTON') { el._dis = el.disabled; el.disabled = true; } }
+  }
+  setTimeout(pintarOcupado, 0);
+  let hecho = false;
+  return () => {
+    if (hecho) return; hecho = true;
+    OCU.n = Math.max(0, OCU.n - 1);
+    if (el && --el._oc <= 0) { el._oc = 0; el.classList.remove('cargando'); el.removeAttribute('aria-busy'); if (el.tagName === 'BUTTON') el.disabled = !!el._dis; }
+    pintarOcupado();
+  };
+}
+HR.ocupar = ocupar;
 const modalFijo = () => !!$('#modal-doc .lienzo, #modal-doc .ficha');
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' && !modalFijo()) cerrarModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#modal').classList.contains('on') && !modalFijo()) cerrarModal(); });
@@ -76,13 +131,14 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#moda
 async function api(action, data = {}, opt = {}) {
   if (!C.API) throw new Error('El servidor todavía no está conectado (falta la dirección del servidor en config.js).');
   const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), opt.timeout || 60000);
+  const fin = opt.fondo || action === 'avisos' ? () => {} : ocupar(action);   // las consultas automáticas de fondo no se anuncian
   let r;
   try {
     const res = await fetch(C.API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, credentials: 'omit', redirect: 'follow',
       body: JSON.stringify(Object.assign({ action, token: S.token }, data)), signal: ctl.signal });
     r = await res.json();
   } catch (e) { throw new Error(e.name === 'AbortError' ? 'El servidor tardó demasiado en responder.' : 'Sin conexión con el servidor.'); }
-  finally { clearTimeout(to); }
+  finally { clearTimeout(to); fin(); }
   if (r && r.codigo === 'NO_AUTH' && action !== 'login') { cerrarLocal(); mostrarLogin('Su sesión terminó. Ingrese de nuevo.'); throw new Error(r.error); }
   if (r && r.codigo === 'CAMBIAR') { mostrarCambio(); throw new Error(r.error); }
   return r || { ok: false, error: 'Respuesta vacía del servidor.' };
@@ -119,13 +175,20 @@ function mostrarLogin(msg) {
   if (!C.API) { $('#l-msg').textContent = 'El servidor aún no está conectado. Falta publicar el servidor y pegar su dirección en config.js.'; $('#l-msg').className = 'msg err'; }
   hud(); setTimeout(() => { if (!$('#f-login').contains(document.activeElement)) $('#l-email').focus(); }, 50);
 }
-function mostrarCambio() {
+function mostrarPaso(id) {
   $('#boot').classList.add('hide'); $('#app').classList.add('hide'); $('#login').classList.remove('hide');
-  $$('.paso').forEach((p) => p.classList.toggle('on', p.id === 'paso-cambio'));
-  $('#c-quien').textContent = (S.user ? S.user.nombre + ' · ' : '') + 'por seguridad, la clave inicial se reemplaza en el primer ingreso.';
-  $('#c-user').value = S.user ? S.user.email : '';
-  $('#c-actual-w').classList.toggle('hide', !!S.clavePrevia);
-  hud(); reglas(); setTimeout(() => { if (!$('#f-cambio').contains(document.activeElement)) (S.clavePrevia ? $('#c-nueva') : $('#c-actual')).focus(); }, 50);
+  $$('.paso').forEach((p) => p.classList.toggle('on', p.id === id)); hud();
+}
+function mostrarCambio() {
+  mostrarPaso('paso-cambio');
+  const inv = S.invitacion;
+  $('#c-tit').textContent = inv && inv.tipo === 'restablecer' ? 'Nueva contraseña' : 'Cree su contraseña';
+  $('#c-quien').textContent = inv ? `${inv.nombre} · ${inv.email}. ${inv.tipo === 'restablecer' ? 'Escriba su nueva contraseña.' : 'Este será su acceso a HYDRO-ROV Análisis.'}`
+    : (S.user ? S.user.nombre + ' · ' : '') + 'por seguridad, la clave inicial se reemplaza en el primer ingreso.';
+  $('#c-r-ini').classList.toggle('hide', !!inv);
+  $('#c-user').value = inv ? inv.email : S.user ? S.user.email : '';
+  $('#c-actual-w').classList.toggle('hide', !!S.clavePrevia || !!inv);
+  hud(); reglas(); setTimeout(() => { if (!$('#f-cambio').contains(document.activeElement)) (S.clavePrevia || S.invitacion ? $('#c-nueva') : $('#c-actual')).focus(); }, 50);
 }
 function reglas() {
   const a = $('#c-nueva').value, b = $('#c-nueva2').value;
@@ -151,10 +214,35 @@ $('#f-login').addEventListener('submit', async (e) => {
   } catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }
   finally { btn.disabled = false; btn.textContent = 'Ingresar'; }
 });
+$('#l-olv').addEventListener('click', () => { $('#o-email').value = $('#l-email').value.trim(); $('#o-msg').textContent = ''; mostrarPaso('paso-olvide'); setTimeout(() => $('#o-email').focus(), 50); });
+$('#o-volver').addEventListener('click', () => mostrarLogin());
+$('#f-olvide').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const email = $('#o-email').value.trim(), btn = $('#o-btn'), msg = $('#o-msg');
+  if (!/^\S+@\S+\.\S+$/.test(email)) { msg.textContent = 'Escriba un correo válido.'; msg.className = 'msg err'; return; }
+  btn.disabled = true; btn.textContent = 'Enviando…'; msg.textContent = '';
+  try { const r = await api('olvide', { email }); msg.textContent = r.ok ? r.mensaje : r.error; msg.className = 'msg ' + (r.ok ? 'ok' : 'err'); }
+  catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }
+  finally { btn.disabled = false; btn.textContent = 'Enviarme el enlace'; }
+});
 $('#f-cambio').addEventListener('submit', async (e) => {
   e.preventDefault();
   const msg = $('#c-msg'), btn = $('#c-btn');
   if (!reglas()) { msg.textContent = 'Revise las condiciones de la contraseña.'; msg.className = 'msg err'; return; }
+  if (S.invitacion) {
+    btn.disabled = true; btn.textContent = 'Guardando…';
+    try {
+      const r = await api('activar', { token: S.invitacion.token, nueva: $('#c-nueva').value });
+      if (!r.ok) { msg.textContent = r.error; msg.className = 'msg err'; if (r.codigo === 'ENLACE') { S.invitacion = null; setTimeout(() => mostrarLogin(r.error), 1800); } return; }
+      const tipo = S.invitacion.tipo; S.invitacion = null;
+      S.token = r.token; S.user = r.usuario; S.recordar = false; guardarSes();
+      $('#c-nueva').value = ''; $('#c-nueva2').value = '';
+      toast(tipo === 'restablecer' ? 'Contraseña actualizada.' : 'Contraseña creada. Bienvenido a HYDRO-ROV Análisis.', 'ok');
+      entrar();
+    } catch (err) { msg.textContent = err.message; msg.className = 'msg err'; }
+    finally { btn.disabled = false; btn.textContent = 'Guardar y entrar'; }
+    return;
+  }
   const actual = S.clavePrevia || $('#c-actual').value;
   if (!actual) { msg.textContent = 'Escriba la contraseña con la que ingresó.'; msg.className = 'msg err'; return; }
   btn.disabled = true; btn.textContent = 'Guardando…';
@@ -1697,12 +1785,14 @@ async function verUsuarios() {
       <label class="campo w2"><span>Correo</span><input id="u-email" type="email" required placeholder="persona@correo.com"></label>
       <label class="campo"><span>Nombre</span><input id="u-nombre" required></label>
       <label class="campo"><span>Rol</span><select id="u-rol"><option value="EDITOR">Editor · crea y edita informes</option><option value="LECTOR">Lector · solo consulta</option><option value="CONTABLE">Contable · solo la contabilidad, completa</option><option value="CREADOR">Creador · acceso total</option></select></label>
-      <div class="campo w4 fila-acc"><button class="btn pri" type="submit">${ico('mas')}Crear usuario</button><p class="nota-acc">Se genera una clave temporal que el usuario cambia en su primer ingreso.</p></div></form></div>
+      <div class="campo w4 fila-acc"><button class="btn pri" type="submit">${ico('mas')}Crear usuario</button><p class="nota-acc">Le llega un correo de HYDRO-ROV con un enlace para crear su contraseña (vence en 72 horas).</p></div></form></div>
     <div class="tw"><table class="tabla resp"><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody id="u-tb"><tr><td colspan="5"><div class="spin"></div></td></tr></tbody></table></div>`;
   $('#u-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    try { const r = await apiOk('usuarioGuardar', { email: $('#u-email').value, nombre: $('#u-nombre').value, rol: $('#u-rol').value }); if (r.claveTemporal) mostrarTemporal(r.usuario.email, r.claveTemporal); $('#u-form').reset(); cargarUsuarios(); }
+    const btn = e.target.querySelector('button[type=submit]'); btn.disabled = true;
+    try { const r = await apiOk('usuarioGuardar', { email: $('#u-email').value, nombre: $('#u-nombre').value, rol: $('#u-rol').value }); if (r.invitacion) mostrarInvitacion(r.usuario.email, r.invitacion); $('#u-form').reset(); cargarUsuarios(); }
     catch (err) { toast(esc(err.message), 'err'); }
+    finally { btn.disabled = false; }
   });
   cargarUsuarios();
 }
@@ -1724,20 +1814,29 @@ function editarNombre(email, actual, tr) {
   d.querySelector('#en-f').addEventListener('submit', (e) => { e.preventDefault(); guardar(); });
   d.addEventListener('click', (e) => { const m = e.target.closest('[data-m]'); if (!m) return; if (m.dataset.m === 'ok') guardar(); else cerrarModal(); });
 }
-function mostrarTemporal(email, clave) {
-  const d = abrirModal(`<div class="mh"><h3>Clave temporal</h3></div><div class="mb"><p style="color:var(--mut)">Entréguesela a <b>${esc(email)}</b> por un canal privado. Solo se muestra esta vez; en su primer ingreso deberá crear su propia contraseña.</p>
-    <div class="clave-tmp">${esc(clave)}</div><p class="ayuda">Dirección de ingreso: <b>${esc(location.origin + location.pathname)}</b></p></div>
-    <div class="mf"><button class="btn" data-m="copiar">${ico('copiar')}Copiar</button><button class="btn pri" data-m="x">Listo</button></div>`);
-  d.addEventListener('click', (e) => { const m = e.target.closest('[data-m]'); if (!m) return; if (m.dataset.m === 'copiar') { navigator.clipboard && navigator.clipboard.writeText(clave); toast('Clave copiada.'); } else cerrarModal(); });
+function mostrarInvitacion(email, inv) {
+  const nueva = inv.tipo === 'nueva', vence = new Date(inv.vence).toLocaleString('es-CO', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
+  const d = abrirModal(`<div class="mh"><h3>${inv.enviado ? (nueva ? 'Invitación enviada' : 'Enlace enviado') : 'No se pudo enviar el correo'}</h3></div><div class="mb">
+    ${inv.enviado ? `<div class="inv-ok">${ico('sobre')}<p>Le llegó a <b>${esc(email)}</b> un correo de HYDRO-ROV con las instrucciones y el enlace para ${nueva ? 'crear su contraseña' : 'crear una nueva contraseña'}. Vence el ${esc(vence)} y sirve una sola vez.</p></div>
+      <p class="ayuda" style="margin:0">Si no lo encuentra, que revise la carpeta de spam o Promociones. También puede enviarle este enlace por WhatsApp:</p>`
+    : `<p style="color:var(--mut)">El servidor no pudo enviar el correo a <b>${esc(email)}</b>. Envíele este enlace por un canal privado; vence el ${esc(vence)} y sirve una sola vez:</p>`}
+    <div class="inv-enl">${esc(inv.enlace)}</div></div>
+    <div class="mf inv-mf"><button class="btn" data-m="wa">${ico('wa')}WhatsApp</button><button class="btn" data-m="copiar">${ico('copiar')}Copiar enlace</button><button class="btn pri" data-m="x">Listo</button></div>`);
+  d.addEventListener('click', (e) => {
+    const m = e.target.closest('[data-m]'); if (!m) return;
+    if (m.dataset.m === 'copiar') { navigator.clipboard && navigator.clipboard.writeText(inv.enlace); toast('Enlace copiado.'); }
+    else if (m.dataset.m === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(`Hola. Este es su enlace para ${nueva ? 'crear su contraseña de' : 'restablecer su contraseña en'} HYDRO-ROV Análisis (sirve una sola vez): ${inv.enlace}`), '_blank', 'noopener');
+    else cerrarModal();
+  });
 }
 async function cargarUsuarios() {
   try {
     const r = await apiOk('usuarios');
     $('#u-tb').innerHTML = r.usuarios.map((u) => `<tr data-u="${esc(u.email)}"><td><div class="u-quien"><b>${esc(u.nombre)}</b><span>${esc(u.email)}</span></div></td>
       <td class="r-rol">${u.creadorFijo ? '<span class="rol CREADOR">CREADOR</span>' : `<select class="inp" data-uc="rol" style="height:34px;width:auto">${['CREADOR', 'EDITOR', 'LECTOR', 'CONTABLE'].map((x) => `<option${x === u.rol ? ' selected' : ''}>${x}</option>`).join('')}</select>`}</td>
-      <td class="r-est">${u.bloqueado ? '<span class="est" style="color:var(--err)">Bloqueado</span>' : !u.activo ? '<span class="est">Inactivo</span>' : u.debeCambiar ? '<span class="est REVISION">Pendiente 1er ingreso</span>' : '<span class="est EMITIDO">Activo</span>'}</td>
+      <td class="r-est">${u.bloqueado ? '<span class="est" style="color:var(--err)">Bloqueado</span>' : !u.activo ? '<span class="est">Inactivo</span>' : u.debeCambiar ? `<span class="est REVISION">${u.ultimoIngreso ? 'Clave por restablecer' : 'Invitado · pendiente'}</span>` : '<span class="est EMITIDO">Activo</span>'}</td>
       <td class="r-ult" data-l="Último ingreso:" style="color:var(--mut)">${u.ultimoIngreso ? esc(hace(u.ultimoIngreso)) : '—'}</td>
-      <td class="r-acc"><div class="u-acc">${u.bloqueado ? '<button class="btn xs" data-uc="desbloquear">Desbloquear</button>' : ''}<button class="btn xs" data-uc="nombre" data-nombre="${esc(u.nombre)}">Editar nombre</button><button class="btn xs" data-uc="reiniciar">Reiniciar clave</button>${u.creadorFijo ? '' : `<button class="btn xs ${u.activo ? 'peligro' : ''}" data-uc="activo">${u.activo ? 'Desactivar' : 'Activar'}</button>`}</div></td></tr>`).join('');
+      <td class="r-acc"><div class="u-acc">${u.bloqueado ? '<button class="btn xs" data-uc="desbloquear">Desbloquear</button>' : ''}<button class="btn xs" data-uc="nombre" data-nombre="${esc(u.nombre)}">Editar nombre</button>${u.activo ? `<button class="btn xs" data-uc="reiniciar">${u.ultimoIngreso ? 'Restablecer clave' : 'Reenviar invitación'}</button>` : ''}${u.creadorFijo ? '' : `<button class="btn xs ${u.activo ? 'peligro' : ''}" data-uc="activo">${u.activo ? 'Desactivar' : 'Activar'}</button>`}${u.creadorFijo || u.email === S.user.email ? '' : `<button class="btn xs peligro" data-uc="eliminar" title="Eliminar usuario" aria-label="Eliminar usuario">${ico('basura')}</button>`}</div></td></tr>`).join('');
   } catch (e) { $('#u-tb').innerHTML = `<tr><td colspan="5">${esc(e.message)}</td></tr>`; }
 }
 $('#v-usuarios').addEventListener('click', async (e) => {
@@ -1745,7 +1844,16 @@ $('#v-usuarios').addEventListener('click', async (e) => {
   const tr = b.closest('[data-u]'), email = tr.dataset.u, a = b.dataset.uc;
   try {
     if (a === 'nombre') { editarNombre(email, b.dataset.nombre, tr); return; }
-    if (a === 'reiniciar') { if (!(await confirmar('Reiniciar contraseña', `Se genera una clave temporal para <b>${esc(email)}</b> y se cierran sus sesiones abiertas.`, 'Reiniciar'))) return; const r = await apiOk('usuarioReiniciar', { email }); mostrarTemporal(email, r.claveTemporal); }
+    if (a === 'reiniciar') {
+      const inv = /Reenviar/.test(b.textContent);
+      if (!(await confirmar(inv ? 'Reenviar invitación' : 'Restablecer contraseña', inv ? `Se envía a <b>${esc(email)}</b> un enlace nuevo para crear su contraseña. El enlace anterior deja de servir.` : `Su contraseña actual deja de servir, se cierran sus sesiones abiertas y se le envía a <b>${esc(email)}</b> un enlace para crear una nueva.`, inv ? 'Reenviar' : 'Restablecer'))) return;
+      const r = await apiOk('usuarioReiniciar', { email }); mostrarInvitacion(email, r.invitacion);
+    }
+    else if (a === 'eliminar') {
+      const quien = tr.querySelector('.u-quien b').textContent;
+      if (!(await confirmar('Eliminar usuario', `Se elimina <b>${esc(quien)}</b> (${esc(email)}): pierde el acceso de inmediato y se borran sus notificaciones. Los informes, cotizaciones y registros contables que hizo se conservan, igual que su historial en el registro de actividad.<br><br>No se puede deshacer; si vuelve a necesitar acceso, créelo de nuevo.`, 'Eliminar', true))) return;
+      await apiOk('usuarioEliminar', { email }); toast('Usuario eliminado.', 'ok');
+    }
     else {
       const rolSel = tr.querySelector('select[data-uc="rol"]'), rol = rolSel ? rolSel.value : 'CREADOR';
       const activoAct = !/Inactivo/.test(tr.textContent);
@@ -1791,6 +1899,17 @@ function verCuenta() {
 /* ============================================================ arranque */
 (async function init() {
   try { if (localStorage.getItem('hr_tema') === 'light') document.body.classList.add('light'); } catch (e) { /* nada */ }
+  const mInv = /^#activar=([a-f0-9]{48})$/.exec(location.hash);
+  if (mInv) {
+    history.replaceState(null, '', location.pathname + location.search);   // el enlace no queda en el historial ni en la barra
+    if (!C.API) return mostrarLogin();
+    try {
+      const r = await api('invitacion', { token: mInv[1] });
+      if (!r.ok) return mostrarLogin(r.error);
+      cerrarLocal(); S.invitacion = { token: mInv[1], email: r.email, nombre: r.nombre, tipo: r.tipo }; S.clavePrevia = null;
+      $('#c-msg').textContent = ''; return mostrarCambio();
+    } catch (e) { return mostrarLogin(e.message); }
+  }
   const s = leerSes();
   if (s && s.t && C.API) {
     S.token = s.t; S.recordar = !!s.r;

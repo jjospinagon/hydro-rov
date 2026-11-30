@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.12.0 (2026-11-29)';
+var VERSION = '1.13.0 (2026-11-29)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -36,7 +36,10 @@ var CFG = {
   MAX_FOTO: 10 * 1024 * 1024,
   MAX_EXPORT: 36 * 1024 * 1024,
   MAX_TROZO: 8 * 1024 * 1024,
-  ROLES: ['CREADOR', 'EDITOR', 'LECTOR', 'CONTABLE']   // CONTABLE: solo el módulo de Contabilidad, completo
+  ROLES: ['CREADOR', 'EDITOR', 'LECTOR', 'CONTABLE'],  // CONTABLE: solo el módulo de Contabilidad, completo
+  APP_URL: 'https://hydro-rov.com/analisis/',
+  CORREO_CONTACTO: 'contacto@hydro-rov.com',
+  INV_HORAS: 72                 // vigencia del enlace de invitación / restablecimiento
 };
 var GENERICO = 'Correo o contraseña incorrectos.';
 
@@ -72,7 +75,10 @@ function despachar_(q) {
   if (a === 'verificar') return verificar_(q);          // público: página de autenticidad (código del QR)
   if (a === 'verificarFotos') return verificarFotos_(q);
   if (a === 'verificarHuella') return verificarHuella_(q);   // público: identificar un PDF/Word por su huella
-  if (a === 'pushNovedades') return pushNovedades_(q);       // público con clave propia: lo llama el service worker al recibir un push
+  if (a === 'pushNovedades') return pushNovedades_(q);
+  if (a === 'invitacion') return invitacionVer_(q);          // público: el enlace del correo identifica al usuario
+  if (a === 'activar') return activar_(q);                   // público: crea la contraseña con el enlace y abre sesión
+  if (a === 'olvide') return olvide_(q);                     // público: envía un enlace para restablecer la contraseña       // público con clave propia: lo llama el service worker al recibir un push
 
   var ses = sesion_(q.token);
   if (!ses) throw Falla_('Su sesión terminó. Ingrese de nuevo.', 'NO_AUTH');
@@ -103,6 +109,7 @@ function despachar_(q) {
     case 'usuarios': puede_(ses, 'admin'); return usuariosListar_();
     case 'usuarioGuardar': puede_(ses, 'admin'); return usuarioGuardar_(ses, q);
     case 'usuarioReiniciar': puede_(ses, 'admin'); return usuarioReiniciar_(ses, q);
+    case 'usuarioEliminar': puede_(ses, 'admin'); return usuarioEliminar_(ses, q);
     case 'auditoria': puede_(ses, 'admin'); return { ok: true, eventos: leerAuditoria_() };
     case 'cotListar': return cotListar_();
     case 'cotObtener': return cotObtener_(q);
@@ -186,11 +193,6 @@ function conCandado_(fn) {
   var l = LockService.getScriptLock();
   if (!l.tryLock(25000)) throw Falla_('El servidor está ocupado. Intente de nuevo en unos segundos.');
   try { return fn(); } finally { l.releaseLock(); }
-}
-function claveTemporal_() {
-  var abc = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789', s = '', r = aleatorio_(12);
-  for (var i = 0; i < 10; i++) s += abc.charAt(parseInt(r.substr(i * 2, 2), 16) % abc.length);
-  return s.slice(0, 5) + '-' + s.slice(5);
 }
 
 /* ============================================================ usuarios */
@@ -345,8 +347,8 @@ function usuarioGuardar_(ses, q) {
     if (esCreadorFijo_(email) && (rol !== 'CREADOR' || !activo)) return { error: 'Los creadores fijos no se pueden degradar ni desactivar.' };
     if (!u) {
       if (Object.keys(U).length >= 30) return { error: 'Se alcanzó el máximo de 30 usuarios.' };
-      temporal = claveTemporal_();
-      u = U[email] = nuevoUsuario_(nombre || email, rol, temporal, true);
+      u = U[email] = nuevoUsuario_(nombre || email, rol, aleatorio_(16), true);
+      temporal = emitirEnlace_(u, 'nueva', true);
     } else {
       if (nombre) u.nombre = nombre;
       u.rol = rol; u.activo = activo;
@@ -358,23 +360,163 @@ function usuarioGuardar_(ses, q) {
   if (r.error) throw Falla_(r.error);
   if (!activo) cerrarSesionesDe_(email, null);
   auditar_(ses.email, r.temporal ? 'usuario_creado' : 'usuario_editado', email + ' ' + rol + (activo ? '' : ' inactivo'));
-  return { ok: true, usuario: publico_(email, r.u), claveTemporal: r.temporal };
+  var inv = r.temporal ? enviarEnlace_(email, r.u, 'nueva', r.temporal, ses) : null;
+  return { ok: true, usuario: publico_(email, r.u), invitacion: inv };
 }
 
 function usuarioReiniciar_(ses, q) {
   var email = normEmail_(q.email);
-  var temporal = claveTemporal_();
   var r = conCandado_(function () {
     var U = usuarios_(), u = U[email];
     if (!u) return { error: 'Ese usuario no existe.' };
-    u.sal = aleatorio_(16); u.hash = hashClave_(temporal, u.sal); u.debeCambiar = true; u.fallos = 0; u.bloqueoHasta = 0;
+    if (u.activo === false) return { error: 'Active el usuario antes de enviarle el enlace.' };
+    var tipo = u.ultimoIngreso ? 'restablecer' : 'nueva';
+    var tk = emitirEnlace_(u, tipo, true);
+    u.fallos = 0; u.bloqueoHasta = 0;
     guardarUsuarios_(U);
+    return { u: u, tk: tk, tipo: tipo };
+  });
+  if (r.error) throw Falla_(r.error);
+  cerrarSesionesDe_(email, null);
+  auditar_(ses.email, r.tipo === 'nueva' ? 'invitacion_reenviada' : 'clave_reiniciada', email);
+  return { ok: true, invitacion: enviarEnlace_(email, r.u, r.tipo, r.tk, ses) };
+}
+
+/* ---------- invitación y restablecimiento por correo (1.13.0)
+   El creador ya no ve ni entrega claves: al crear un usuario (o restablecer su clave) el servidor genera un enlace de un
+   solo uso, válido CFG.INV_HORAS, y se lo envía por correo desde HYDRO-ROV. Del enlace solo se guarda su huella SHA-256.
+   «anular» deja la contraseña anterior sin efecto (creación y restablecimiento hechos por un creador); en «¿Olvidó su
+   contraseña?» la clave actual sigue sirviendo hasta que la persona use el enlace, para que nadie pueda bloquear a otro. */
+function emitirEnlace_(u, tipo, anular) {
+  var tk = aleatorio_(24);
+  u.inv = { h: sha256_(tk), x: Date.now() + CFG.INV_HORAS * 3600000, t: tipo };
+  if (anular) { u.sal = aleatorio_(16); u.hash = hashClave_(aleatorio_(16), u.sal); u.debeCambiar = true; }
+  return tk;
+}
+function escH_(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function fechaLarga_(ms) {   // «2 de diciembre a las 8:52 p. m.» en hora de Colombia (UTC−5, sin horario de verano)
+  var d = new Date(ms - 5 * 3600000), h = d.getUTCHours(), m = d.getUTCMinutes();
+  var MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  return d.getUTCDate() + ' de ' + MES[d.getUTCMonth()] + ' a las ' + ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m + (h < 12 ? ' a. m.' : ' p. m.');
+}
+var ROL_TEXTO = { CREADOR: 'creador (acceso total)', EDITOR: 'editor (crea y edita informes)', LECTOR: 'lector (consulta de informes)', CONTABLE: 'contabilidad (registro de gastos, ingresos y cuentas)' };
+function enviarEnlace_(email, u, tipo, tk, ses) {
+  var enlace = CFG.APP_URL + '#activar=' + tk, nueva = tipo === 'nueva';
+  var quien = ses && ses.user ? ses.user.nombre : 'HYDRO-ROV';
+  var vence = fechaLarga_(u.inv.x);
+  var asunto = nueva ? 'Su acceso a HYDRO-ROV Análisis' : 'Restablezca su contraseña de HYDRO-ROV Análisis';
+  var intro = nueva
+    ? escH_(quien) + ' le dio acceso a <b>HYDRO-ROV Análisis</b>, la plataforma de informes de inspección, cotizaciones y agenda de HYDRO-ROV, con perfil de <b>' + escH_(ROL_TEXTO[u.rol] || u.rol) + '</b>.'
+    : 'Recibimos una solicitud para restablecer la contraseña de su usuario en <b>HYDRO-ROV Análisis</b>.';
+  var pasos = nueva
+    ? ['Abra el botón <b>Crear mi contraseña</b> de este correo.', 'Escriba una contraseña de al menos 8 caracteres, con letras y números, y repítala.', 'Quedará adentro. En adelante ingrese en <a href="' + CFG.APP_URL + '" style="color:#137a99">hydro-rov.com/analisis</a> con su correo <b>' + escH_(email) + '</b> y esa contraseña.']
+    : ['Abra el botón <b>Crear nueva contraseña</b> de este correo.', 'Escriba la nueva contraseña (mínimo 8 caracteres, letras y números) y repítala.', 'Las sesiones abiertas en otros equipos se cierran por seguridad.'];
+  var boton = nueva ? 'Crear mi contraseña' : 'Crear nueva contraseña';
+  var html = '<div style="background:#eef1f4;padding:28px 12px;font-family:Segoe UI,Helvetica,Arial,sans-serif;color:#0a1626">'
+    + '<div style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #dde3ea">'
+    + '<div style="background:#070b14;padding:20px 26px"><span style="font-size:20px;font-weight:700;letter-spacing:.04em;color:#ffffff">HYDRO</span><span style="font-size:20px;font-weight:700;letter-spacing:.04em;color:#36b5d6">-ROV</span>'
+    + '<div style="font-size:11px;letter-spacing:.18em;color:#8aa0b5;margin-top:3px">INSPECCIÓN DE REDES CON EQUIPO ROBOTIZADO</div></div>'
+    + '<div style="padding:26px">'
+    + '<p style="margin:0 0 14px;font-size:15px">Hola, <b>' + escH_(u.nombre || email) + '</b>:</p>'
+    + '<p style="margin:0 0 18px;font-size:14.5px;line-height:1.55;color:#2c3744">' + intro + '</p>'
+    + '<ol style="margin:0 0 22px;padding-left:20px;font-size:14px;line-height:1.6;color:#2c3744">' + pasos.map(function (x) { return '<li style="margin-bottom:6px">' + x + '</li>'; }).join('') + '</ol>'
+    + '<div style="text-align:center;margin:0 0 22px"><a href="' + enlace + '" style="display:inline-block;background:#137a99;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:13px 26px;border-radius:10px">' + boton + '</a></div>'
+    + '<p style="margin:0 0 6px;font-size:12.5px;color:#4f5a68">El enlace es personal, sirve una sola vez y vence el ' + escH_(vence) + ' Si vence, pida uno nuevo a quien le dio acceso o use «¿Olvidó su contraseña?» en la pantalla de ingreso.</p>'
+    + '<p style="margin:0 0 6px;font-size:12.5px;color:#4f5a68">Si el botón no abre, copie esta dirección en el navegador:<br><span style="word-break:break-all;color:#137a99">' + enlace + '</span></p>'
+    + '<p style="margin:14px 0 0;font-size:12.5px;color:#4f5a68">' + (nueva ? 'Si no esperaba este acceso' : 'Si usted no lo solicitó') + ', ignore este correo: sin el enlace nadie puede ' + (nueva ? 'activar la cuenta' : 'cambiar su contraseña') + '.</p>'
+    + '</div><div style="border-top:1px solid #e6eaef;padding:14px 26px;font-size:12px;color:#7c8794">HYDRO-ROV · Armenia, Quindío · <a href="mailto:' + CFG.CORREO_CONTACTO + '" style="color:#137a99">' + CFG.CORREO_CONTACTO + '</a> · <a href="https://hydro-rov.com" style="color:#137a99">hydro-rov.com</a></div>'
+    + '</div></div>';
+  var texto = 'Hola, ' + (u.nombre || email) + '.\n\n' + intro.replace(/<[^>]+>/g, '') + '\n\n' + boton + ': ' + enlace
+    + '\n\nEl enlace sirve una sola vez y vence el ' + vence + '\nEn adelante ingrese en ' + CFG.APP_URL + ' con su correo ' + email + '.\n\nHYDRO-ROV · ' + CFG.CORREO_CONTACTO;
+  var enviado = false, error = '';
+  try {
+    MailApp.sendEmail({ to: email, subject: asunto, body: texto, htmlBody: html, name: 'HYDRO-ROV', replyTo: CFG.CORREO_CONTACTO });
+    enviado = true;
+  } catch (err) { error = String(err && err.message || err); console.warn('Invitación no enviada a ' + email + ': ' + error); }
+  auditar_(ses && ses.email || email, enviado ? 'enlace_enviado' : 'enlace_no_enviado', email + (enviado ? '' : ' · ' + error.slice(0, 80)));
+  return { enviado: enviado, enlace: enlace, vence: new Date(u.inv.x).toISOString(), tipo: tipo };
+}
+function buscarEnlace_(U, tk) {
+  tk = String(tk || '');
+  if (!/^[a-f0-9]{48}$/.test(tk)) return null;
+  var h = sha256_(tk), hit = null;
+  Object.keys(U).forEach(function (e) { var u = U[e]; if (u.inv && igual_(u.inv.h, h)) hit = e; });
+  if (!hit) return null;
+  var u = U[hit];
+  if (u.activo === false || !u.inv || u.inv.x < Date.now()) return null;
+  return hit;
+}
+function limiteIngreso_() {
+  var cache = CacheService.getScriptCache(), gk = 'LG_' + Math.floor(Date.now() / 60000), g = Number(cache.get(gk) || 0);
+  if (g >= CFG.MAX_INTENTOS_MIN) throw Falla_('Demasiados intentos. Espere un minuto.');
+  cache.put(gk, String(g + 1), 120);
+}
+var ENLACE_MALO = 'Este enlace ya se usó o venció. Pida uno nuevo a quien le dio acceso, o use «¿Olvidó su contraseña?».';
+function invitacionVer_(q) {
+  limiteIngreso_();
+  var U = usuarios_(), e = buscarEnlace_(U, q.token);
+  if (!e) throw Falla_(ENLACE_MALO, 'ENLACE');
+  return { ok: true, email: e, nombre: U[e].nombre, tipo: U[e].inv.t };
+}
+function activar_(q) {
+  limiteIngreso_();
+  var nueva = String(q.nueva || '');
+  var r = conCandado_(function () {
+    var U = usuarios_(), e = buscarEnlace_(U, q.token);
+    if (!e) return { error: ENLACE_MALO, codigo: 'ENLACE' };
+    try { validarClaveNueva_(nueva, e); } catch (err) { return { error: err.message }; }
+    var u = U[e], tipo = u.inv.t;
+    u.sal = aleatorio_(16); u.hash = hashClave_(nueva, u.sal); u.debeCambiar = false; u.claveCambiada = ahora_();
+    u.fallos = 0; u.bloqueoHasta = 0; u.ultimoIngreso = ahora_(); delete u.inv;
+    guardarUsuarios_(U);
+    return { e: e, u: u, tipo: tipo };
+  });
+  if (r.error) throw Falla_(r.error, r.codigo);
+  cerrarSesionesDe_(r.e, null);
+  var s = crearSesion_(r.e, !!q.recordar);
+  auditar_(r.e, r.tipo === 'nueva' ? 'cuenta_activada' : 'clave_restablecida', '');
+  return { ok: true, token: s.token, expira: s.expira, usuario: publico_(r.e, r.u) };
+}
+function olvide_(q) {
+  limiteIngreso_();
+  var email = normEmail_(q.email), RESP = { ok: true, mensaje: 'Si el correo está registrado, en unos minutos le llega un enlace para crear una nueva contraseña.' };
+  if (!email) throw Falla_('Escriba un correo válido.');
+  var cache = CacheService.getScriptCache(), ck = 'OL_' + sha256_(email).slice(0, 20);
+  if (cache.get(ck)) return RESP;                     // un enlace cada 10 minutos por correo
+  cache.put(ck, '1', 600);
+  var r = conCandado_(function () {
+    var U = usuarios_(), u = U[email];
+    if (!u || u.activo === false) return null;
+    var tipo = u.ultimoIngreso ? 'restablecer' : 'nueva';
+    var tk = emitirEnlace_(u, tipo, false);
+    guardarUsuarios_(U);
+    return { u: u, tk: tk, tipo: tipo };
+  });
+  if (r) enviarEnlace_(email, r.u, r.tipo, r.tk, null);
+  return RESP;
+}
+
+function usuarioEliminar_(ses, q) {
+  var email = normEmail_(q.email);
+  if (!email) throw Falla_('Correo no válido.');
+  if (esCreadorFijo_(email)) throw Falla_('Los creadores fijos no se pueden eliminar.');
+  if (email === ses.email) throw Falla_('No puede eliminar su propio usuario.');
+  var r = conCandado_(function () {
+    var U = usuarios_(), u = U[email];
+    if (!u) return { error: 'Ese usuario ya no existe.' };
+    delete U[email]; guardarUsuarios_(U);
     return { u: u };
   });
   if (r.error) throw Falla_(r.error);
   cerrarSesionesDe_(email, null);
-  auditar_(ses.email, 'clave_reiniciada', email);
-  return { ok: true, claveTemporal: temporal };
+  try {   // sus equipos dejan de recibir notificaciones y se borra su bandeja de avisos
+    conCandado_(function () {
+      var P = leerPush_(); P.subs = P.subs.filter(function (o) { return o.email !== email; }); guardarPush_(P);
+      var V = leerAvisos_(); if (V.u[email]) { delete V.u[email]; guardarAvisos_(V); }
+    });
+  } catch (err) { console.warn('limpieza de ' + email + ': ' + err); }
+  auditar_(ses.email, 'usuario_eliminado', email + ' (' + (r.u.nombre || '') + ', ' + r.u.rol + ')');
+  return { ok: true };
 }
 
 /* ============================================================ Drive: carpetas e índice */

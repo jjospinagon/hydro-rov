@@ -15,10 +15,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261129h">
-<script src="config.js?v=20261129c"></script>
+<link rel="stylesheet" href="app.css?v=20261129i">
+<script src="config.js?v=20261129i"></script>
 <script src="comun.js?v=20261126a" defer></script>
-<script src="app.js?v=20261129g" defer></script>
+<script src="app.js?v=20261129i" defer></script>
 <script src="exportar.js?v=20261126a" defer></script>
 <script src="cotizar.js?v=20261126a" defer></script>
 <script src="cotdoc.js?v=20261126a" defer></script>
@@ -38,6 +38,7 @@
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.2 4.1-6.5 8-6.5s7 2.3 8 6.5"/></symbol>
   <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></symbol>
   <symbol id="i-ojo" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-sobre" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2"/><path d="m3.5 7 8.5 6 8.5-6"/></symbol>
   <symbol id="i-candado" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/></symbol>
   <symbol id="i-sol" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
   <symbol id="i-atras" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
@@ -96,11 +97,23 @@
           <label class="chk"><input type="checkbox" id="l-recordar"> Mantener la sesión abierta en este equipo</label>
           <button class="btn pri blq" id="l-btn" type="submit">Ingresar</button>
           <div class="msg" id="l-msg" role="alert"></div>
+          <button type="button" class="enl-olv" id="l-olv">¿Olvidó su contraseña?</button>
+        </form>
+      </div>
+
+      <div class="paso" id="paso-olvide">
+        <h2>Restablecer contraseña</h2>
+        <p class="sub">Escriba el correo con el que ingresa. Le enviamos un enlace para crear una nueva contraseña.</p>
+        <form id="f-olvide" novalidate>
+          <label class="campo"><span>Correo</span><input id="o-email" type="email" inputmode="email" autocomplete="username" placeholder="nombre@correo.com" required></label>
+          <button class="btn pri blq" id="o-btn" type="submit">Enviarme el enlace</button>
+          <div class="msg" id="o-msg" role="alert"></div>
+          <button type="button" class="enl-olv" id="o-volver">Volver al ingreso</button>
         </form>
       </div>
 
       <div class="paso" id="paso-cambio">
-        <h2>Cree su contraseña</h2>
+        <h2 id="c-tit">Cree su contraseña</h2>
         <p class="sub" id="c-quien">Por seguridad, la clave inicial se reemplaza en el primer ingreso.</p>
         <form id="f-cambio" novalidate>
           <input type="text" autocomplete="username" id="c-user" class="hide" readonly>
@@ -109,7 +122,7 @@
           <div class="fuerza"><i id="c-fuerza"></i></div>
           <label class="campo"><span>Repítala</span><input id="c-nueva2" type="password" autocomplete="new-password"></label>
           <ul class="reglas" id="c-reglas">
-            <li data-r="len">Mínimo 8 caracteres</li><li data-r="mix">Letras y números</li><li data-r="ini">Distinta de la clave inicial</li><li data-r="igual">Las dos coinciden</li>
+            <li data-r="len">Mínimo 8 caracteres</li><li data-r="mix">Letras y números</li><li data-r="ini" id="c-r-ini">Distinta de la clave inicial</li><li data-r="igual">Las dos coinciden</li>
           </ul>
           <button class="btn pri blq" id="c-btn" type="submit">Guardar y entrar</button>
           <div class="msg" id="c-msg" role="alert"></div>
