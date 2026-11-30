@@ -939,10 +939,8 @@ body.light .est.ct-PAGADO{color:#047857}body.light .est.ct-VENCIDO{color:#b91c1c
 @media (max-width:640px){.ct-impb{margin-left:0;width:100%}.ct-imp-t{max-height:none}}
 @media (max-height:560px) and (orientation:landscape){.ct-imp-t{max-height:none}}
 
-/* perfil AUXILIAR (solo registra gastos) */
-body.es-aux #side>*:not([data-v="contabilidad"]):not([data-v="cuenta"]):not([data-v="salir"]):not(.pie){display:none!important}
-body.es-aux #side a[data-v="contabilidad"]{display:flex!important}
-.rol.AUXILIAR{color:var(--warn);border-color:var(--warn)}
-.ct-solover{flex:1;font-size:12.5px;align-self:center}
+/* perfil CONTABLE (solo el módulo de Contabilidad) */
+body.es-conta #side>*:not([data-v="contabilidad"]):not([data-v="cuenta"]):not([data-v="salir"]):not(.pie){display:none!important}
+body.es-conta #side a[data-v="contabilidad"]{display:flex!important}
+.rol.CONTABLE{color:var(--warn);border-color:var(--warn)}
 button.chip[disabled]{opacity:.45;pointer-events:none}
-@media (max-width:640px){.modal .mf .ct-solover{display:block!important;flex:1 1 100%}}
