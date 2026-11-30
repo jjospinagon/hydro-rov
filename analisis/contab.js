@@ -167,13 +167,30 @@ function pintar() {
   $$('.ct-tabs .tab').forEach((t) => t.classList.toggle('on', t.dataset.tab === K.tab));
   pintarPeriodo();
   const B = $('#ct-cuerpo'); if (!B) return;
-  if (!K.cuentas.length && K.tab !== 'ajustes') { B.innerHTML = bienvenida(); return; }
   ({ resumen: vResumen, ingresos: () => vDocs('INGRESO'), gastos: () => vDocs('GASTO'), cuentas: vCuentas, informes: vInformes, ajustes: vAjustes })[K.tab](B);
 }
-function bienvenida() {
-  return `<div class="vacio ct-bien"><h3>Primero, las cuentas</h3><p>Cree las cuentas donde entra y sale la plata: la cuenta bancaria de la empresa, la caja menor y un «bolsillo» por socio para los gastos que cada uno pague de su dinero (así la app lleva lo que la empresa le debe a cada uno).</p>
-    <p style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn pri" data-ct="cuentas-base">${ico('mas')}Crear cuentas sugeridas</button><button class="btn" data-ct="cuenta">${ico('mas')}Crear una cuenta</button></p></div>`;
+/* sin cuenta bancaria todavía: se trabaja con el «bolsillo» de cada socio; la empresa queda debiéndoles lo que paguen */
+function avisoSinBanco() {
+  if (K.cuentas.some((c) => c.tipo === 'BANCO')) return '';
+  return `<div class="ct-aviso">${ico('conta')}<div><b>Aún sin cuenta bancaria</b><span>Registre los gastos como pagados desde el bolsillo del socio que los pagó: la app lleva lo que la empresa le debe a cada uno. Cuando abran la cuenta, créela aquí y registre el aporte de capital.</span></div>
+    <button class="btn sm" data-ct="cuenta" data-tipo="BANCO">${ico('mas')}Crear cuenta bancaria</button></div>`;
 }
+/* los dos bolsillos de los socios se crean solos la primera vez que se registra algo */
+let creandoBolsillos = null;
+function asegurarCuentas() {
+  if (K.cuentas.length) return Promise.resolve();
+  if (creandoBolsillos) return creandoBolsillos;
+  const socios = (HR.C && HR.C.SOCIOS && HR.C.SOCIOS.length) ? HR.C.SOCIOS : ['Socio 1', 'Socio 2'];
+  creandoBolsillos = (async () => {
+    const pr = HR.progreso('Preparando los bolsillos de los socios…'); pr.set(0.4);
+    try {
+      for (const sn of socios) { const r = await HR.apiOk('contCuenta', { cuenta: { nombre: 'Bolsillo ' + sn, tipo: 'SOCIO', socio: sn, fechaIni: hoy() } }); reemplazar(K.cuentas, r.cuenta); }
+      HR.toast('Listo: los gastos se registran como pagados desde el bolsillo de cada socio.', 'ok', 6000);
+    } catch (err) { await cargar(); if (!K.cuentas.length) throw err; } finally { pr.fin(); creandoBolsillos = null; }
+  })();
+  return creandoBolsillos;
+}
+const apellido = (n) => { const w = sinTilde(n).split(/\s+/).filter(Boolean); return w.length >= 3 ? w[2] : w[w.length - 1] || ''; };
 const kp = (l, v, s, cls = '') => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v">${v}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
 
 /* ---------- resumen */
@@ -186,7 +203,7 @@ function vResumen(B) {
   const cobrar = vivos('INGRESO').filter((d) => saldo(d) > 0.5).sort((x, y) => ((x.vence || x.fecha) < (y.vence || y.fecha) ? -1 : 1));
   const pagar = vivos('GASTO').filter((d) => saldo(d) > 0.5).sort((x, y) => ((x.vence || x.fecha) < (y.vence || y.fecha) ? -1 : 1));
   const pend = (d) => `<button type="button" class="ct-pend" data-doc="${esc(d.id)}"><span><b>${esc(d.tercero)}</b><small>${esc(d.id)}${d.numero ? ' · ' + esc(d.numero) : ''} · ${d.vence ? (d.vence < h ? 'venció ' : 'vence ') + esc(fC(d.vence)) : esc(fC(d.fecha))}</small></span><em class="${estado(d)}">${pesos(saldo(d))}</em></button>`;
-  B.innerHTML = `<div class="ct-kpis">
+  B.innerHTML = `${avisoSinBanco()}<div class="ct-kpis">
       ${kp('Disponible hoy', pesos(P.disponible), 'bancos, caja y billeteras', 'kpi-ml')}
       ${kp('Utilidad · ' + esc(perTxt()), pesos(R.neta), margen == null ? 'sin ingresos en el período' : margen + '% de los ingresos', R.neta < 0 ? 'neg' : '')}
       ${kp('Por cobrar', pesos(porCobrar), vencido > 0.5 ? `<span class="rojo">${pesos(vencido)} vencido</span>` : 'nada vencido')}
@@ -249,7 +266,7 @@ function vDocs(clase) {
   const chips = ing ? [['', 'Del período'], ['PEND', 'Por cobrar'], ['VENCIDO', 'Vencidas'], ['PAGADO', 'Pagadas'], ['ANULADO', 'Anuladas']]
     : [['', 'Del período'], ['PEND', 'Por pagar'], ['SINSOP', 'Sin soporte'], ['PAGADO', 'Pagados'], ['ANULADO', 'Anulados']];
   const cats = [...new Set(L.map((d) => d.categoria).filter(Boolean))].sort();
-  $('#ct-cuerpo').innerHTML = `<div class="ct-kpis">
+  $('#ct-cuerpo').innerHTML = `${ing ? '' : avisoSinBanco()}<div class="ct-kpis">
       ${kp(ing ? 'Facturado · ' + esc(perTxt()) : 'Gastos · ' + esc(perTxt()), pesos(tot), enP.length + (ing ? ' documento' : ' registro') + (enP.length === 1 ? '' : 's'), 'kpi-ml')}
       ${kp(ing ? 'Recaudado de lo facturado' : 'Pagado de esos gastos', pesos(pag), tot ? Math.round((pag / tot) * 100) + '%' : '')}
       ${kp(ing ? 'Por cobrar (total)' : 'Por pagar (total)', pesos(pend), ing && venc > 0.5 ? `<span class="rojo">${pesos(venc)} vencido</span>` : 'todos los períodos')}
@@ -288,7 +305,7 @@ function vCuentas(B) {
       <span class="t">${esc(CU_TIPOS[c.tipo] || c.tipo)}${c.ref ? ' · ' + esc(c.ref) : ''}</span><b>${esc(c.nombre)}</b><em class="${s < -0.5 ? 'neg' : ''}">${pesos(s)}</em>
       <small>${c.tipo === 'SOCIO' ? (s < -0.5 ? 'la empresa le debe' : s > 0.5 ? 'el socio tiene plata de la empresa' : 'a paz y salvo') : c.tipo === 'TARJETA' ? (s < -0.5 ? 'deuda de la tarjeta' : 'sin deuda') : 'saldo hoy'}</small>
       <span class="ed" data-ct="cuenta" data-id="${esc(c.id)}" role="button" tabindex="0" aria-label="Editar cuenta">${ico('lapiz', 'i mini')}</span></button>`; };
-  B.innerHTML = `<div class="ct-cus">${K.cuentas.map(tarjeta).join('')}<button type="button" class="ct-cu nueva" data-ct="cuenta">${ico('mas')}<b>Nueva cuenta</b></button></div>
+  B.innerHTML = `${avisoSinBanco()}<div class="ct-cus">${K.cuentas.map(tarjeta).join('')}<button type="button" class="ct-cu nueva" data-ct="cuenta">${ico('mas')}<b>Nueva cuenta</b></button></div>
     <div class="tools"><div class="chips"><button class="chip${!K.cuenta ? ' on' : ''}" data-cu="">Todas las cuentas</button>${cu ? `<button class="chip on" data-cu="${esc(cu.id)}">${esc(cu.nombre)}</button>` : ''}</div>
       <span style="flex:1"></span><button class="btn sm" data-ct="mov">${ico('mas')}Nuevo movimiento</button></div>
     ${filas.length ? `<div class="tw"><table class="tabla resp ct-t ct-lib"><thead><tr><th>Fecha</th><th>Detalle</th>${cu ? '' : '<th>Cuenta</th>'}<th class="r">Entró</th><th class="r">Salió</th>${cu ? '<th class="r">Saldo</th>' : ''}</tr></thead><tbody>
@@ -432,12 +449,18 @@ const optCuentas = (sel, filtro = () => true) => K.cuentas.filter((c) => (c.acti
 const terceros = (clase) => [...new Map(K.docs.filter((d) => !clase || d.clase === clase).map((d) => [d.tercero, d.nit])).entries()];
 const optCots = (sel) => ((HR.cotIndice ? HR.cotIndice() : []) || []).filter((c) => c.estado !== 'NO_APROBADA' || c.id === sel).map((c) => `<option value="${esc(c.id)}"${c.id === sel ? ' selected' : ''}>${esc(c.id + ' · ' + (c.cliente || ''))}</option>`).join('');
 const money = (k, v, l, extra = '') => `<label class="campo ${extra}"><span>${l}</span><input data-m="${k}" inputmode="decimal" value="${v ? miles(v) + (Math.round(v) !== v ? ',' + String(Math.round((v % 1) * 100)).padStart(2, '0') : '') : ''}" placeholder="$0"></label>`;
-function cuentaDefecto(socio) { const c = K.cuentas.find((x) => x.activa !== false && (socio ? x.tipo === 'SOCIO' : x.tipo === 'BANCO')) || K.cuentas.find((x) => x.activa !== false); return c ? c.id : ''; }
+function cuentaDefecto(socio) {
+  const act = K.cuentas.filter((x) => x.activa !== false), yo = apellido(((HR.S || {}).user || {}).nombre || '');
+  const mio = act.find((x) => x.tipo === 'SOCIO' && yo && apellido(x.socio || x.nombre.replace(/^Bolsillo\s+/i, '')) === yo);
+  const banco = act.find((x) => x.tipo === 'BANCO') || act.find((x) => x.tipo === 'CAJA' || x.tipo === 'BILLETERA');
+  const c = socio ? (banco || mio || act.find((x) => x.tipo === 'SOCIO')) : (banco || mio);
+  return (c || act[0] || {}).id || '';
+}
 
 function abrirDoc(d0) {
   const nuevo = !d0.id, d = JSON.parse(JSON.stringify(d0)), ing = d.clase === 'INGRESO';
   d.ret = d.ret || {};
-  if (!K.cuentas.length) { HR.toast('Primero cree una cuenta (banco, caja o el bolsillo de un socio).', 'err'); K.tab = 'cuentas'; pintar(); return; }
+  if (!K.cuentas.length) { asegurarCuentas().then(() => abrirDoc(d0)).catch((err) => HR.toast(esc(err.message), 'err')); return; }
   const cats = ing ? catsI().map((c) => `<option${c === d.categoria ? ' selected' : ''}>${esc(c)}</option>`).join('')
     : Object.entries(GRUPOS).map(([g, l]) => `<optgroup label="${esc(l)}">${catsG().filter((x) => x[1] === g).map(([n]) => `<option${n === d.categoria ? ' selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>`).join('');
   const T = terceros(d.clase);
@@ -583,7 +606,7 @@ async function eliminar(d) {
 
 function abrirMov(m0) {
   const m = JSON.parse(JSON.stringify(m0)), nuevo = !m.id;
-  if (!K.cuentas.length) { HR.toast('Primero cree una cuenta.', 'err'); return; }
+  if (!K.cuentas.length) { asegurarCuentas().then(() => abrirMov(m0)).catch((err) => HR.toast(esc(err.message), 'err')); return; }
   const md = abrirModal(`<div class="mh"><h3>${nuevo ? 'Nuevo movimiento' : esc(m.id)}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
     <div class="mb ct-form"><div class="ct-tipos" id="mv-tipos">${Object.entries(MV).map(([k, [l]]) => `<button type="button" class="chip${m.tipo === k ? ' on' : ''}" data-t="${k}">${esc(l)}</button>`).join('')}</div>
       <p class="mut ct-mvh" id="mv-h"></p>
@@ -677,7 +700,7 @@ async function cuentasBase() {
     if (b.dataset.x === 'cerrar') return cerrarModal();
     b.disabled = true;
     const L = [{ nombre: md.querySelector('[data-n="BANCO"]').value, tipo: 'BANCO' }, { nombre: md.querySelector('[data-n="CAJA"]').value, tipo: 'CAJA' }]
-      .concat($$('[data-s]', md).map((i) => ({ nombre: 'Bolsillo ' + i.value.trim(), tipo: 'SOCIO', socio: i.value.trim() }))).filter((x) => x.nombre.trim() && x.nombre.trim() !== 'Bolsillo');
+      .concat($$('[data-s]', md).map((i) => ({ nombre: 'Bolsillo ' + i.value.trim(), tipo: 'SOCIO', socio: i.value.trim() }))).filter((x) => x.nombre.trim() && x.nombre.trim() !== 'Bolsillo' && !K.cuentas.some((c) => sinTilde(c.nombre) === sinTilde(x.nombre.trim())));
     try { for (const c of L) { const r = await HR.apiOk('contCuenta', { cuenta: Object.assign({ fechaIni: hoy() }, c) }); reemplazar(K.cuentas, r.cuenta); } cerrarModal(); pintar(); HR.toast(`${L.length} cuentas creadas.`, 'ok'); }
     catch (err) { HR.toast(esc(err.message), 'err'); b.disabled = false; await cargar(); pintar(); }
   });
@@ -783,7 +806,7 @@ document.addEventListener('click', (e) => {
     if (a === 'modo') { K.modo = b.dataset.m; pintar(); return; }
     if (a === 'hoy') { K.mes = hoy().slice(0, 7); K.anio = hoy().slice(0, 4); pintar(); return; }
     if (a === 'pagar') return pagar(b.dataset.id);
-    if (a === 'cuenta') return abrirCuenta(b.dataset.id ? cuenta(b.dataset.id) : null);
+    if (a === 'cuenta') return abrirCuenta(b.dataset.id ? cuenta(b.dataset.id) : (b.dataset.tipo ? { tipo: b.dataset.tipo, nombre: b.dataset.tipo === 'BANCO' ? 'Banco de la empresa' : '' } : null));
     if (a === 'cuentas-base') return cuentasBase();
     if (a === 'mov') return abrirMov({ tipo: 'APORTE', fecha: hoy(), cuenta: cuentaDefecto(false), destino: '', valor: 0 });
     if (a === 'reembolso') return abrirMov({ tipo: 'REEMBOLSO', fecha: hoy(), cuenta: cuentaDefecto(false), destino: b.dataset.cu, valor: -saldoCuenta(cuenta(b.dataset.cu)) });
