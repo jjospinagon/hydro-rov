@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.9.1 (2026-11-29)';
+var VERSION = '1.10.0 (2026-11-29)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -121,6 +121,20 @@ function despachar_(q) {
     case 'pushProbar': return pushProbar_(ses);
     case 'agendaGuardar': puede_(ses, 'editar'); return agendaGuardar_(ses, q);
     case 'agendaEliminar': puede_(ses, 'editar'); return agendaEliminar_(ses, q);
+    case 'contDatos': puede_(ses, 'admin'); return contDatos_();
+    case 'contCuenta': puede_(ses, 'admin'); return contCuentaGuardar_(ses, q);
+    case 'contCuentaEliminar': puede_(ses, 'admin'); return contCuentaEliminar_(ses, q);
+    case 'contDoc': puede_(ses, 'admin'); return contDocGuardar_(ses, q);
+    case 'contPago': puede_(ses, 'admin'); return contPago_(ses, q);
+    case 'contPagoQuitar': puede_(ses, 'admin'); return contPagoQuitar_(ses, q);
+    case 'contEliminar': puede_(ses, 'admin'); return contDocEliminar_(ses, q);
+    case 'contMov': puede_(ses, 'admin'); return contMovGuardar_(ses, q);
+    case 'contCfg': puede_(ses, 'admin'); return contCfg_(ses, q);
+    case 'contSoporte': puede_(ses, 'admin'); return contSoporte_(ses, q);
+    case 'contSoporteLeer': puede_(ses, 'admin'); return contSoporteLeer_(q);
+    case 'contSoporteQuitar': puede_(ses, 'admin'); return contSoporteQuitar_(ses, q);
+    case 'contExport': puede_(ses, 'admin'); return contExport_(ses, q);
+    case 'contCarpeta': puede_(ses, 'admin'); return contCarpeta_();
   }
   throw Falla_('Acción desconocida.');
 }
@@ -1310,6 +1324,295 @@ function autorizarCalendario() {
   console.log('Eventos copiados: ' + n);
   vapid_();
 }
+
+/* ============================================================ contabilidad gerencial (1.10.0)
+   Un solo archivo _sistema/_contabilidad.json con cuentas (bancos, caja, bolsillo de cada socio), documentos
+   (facturas o cuentas de cobro emitidas = INGRESO; compras y gastos = GASTO) con sus pagos, y movimientos de tesorería
+   (aportes, préstamos, transferencias, reembolsos a socios, retiros). Solo para los creadores. Los soportes (foto o PDF)
+   quedan en Drive: «Contabilidad/AAAA/MM - Mes». Los informes se calculan en la app y se exportan a Excel para el contador. */
+var CONT_INI = '{"v":1,"cfg":{},"cuentas":[],"docs":[],"movs":[],"consec":{}}';
+var CU_TIPOS = ['BANCO', 'CAJA', 'BILLETERA', 'TARJETA', 'SOCIO'];
+var MV_TIPOS = ['APORTE', 'PRESTAMO', 'ABONO_PRESTAMO', 'TRANSFERENCIA', 'REEMBOLSO', 'RETIRO', 'INGRESO_OTRO', 'EGRESO_OTRO'];
+var SOP_TIPOS = ['FACTURA_ELECTRONICA', 'DOCUMENTO_SOPORTE', 'CUENTA_COBRO', 'RECIBO', 'TIQUETE', 'OTRO'];
+var MV_SIGNO = { APORTE: 1, PRESTAMO: 1, INGRESO_OTRO: 1, ABONO_PRESTAMO: -1, RETIRO: -1, EGRESO_OTRO: -1, TRANSFERENCIA: -1, REEMBOLSO: -1 };
+function leerCont_() {
+  var C = JSON.parse(archivoSistema_('_contabilidad.json', CONT_INI).getBlob().getDataAsString('UTF-8') || CONT_INI);
+  ['cuentas', 'docs', 'movs'].forEach(function (k) { if (!Array.isArray(C[k])) C[k] = []; });
+  if (!C.cfg || typeof C.cfg !== 'object') C.cfg = {};
+  if (!C.consec || typeof C.consec !== 'object') C.consec = {};
+  return C;
+}
+function guardarCont_(C) { archivoSistema_('_contabilidad.json', CONT_INI).setContent(JSON.stringify(C)); }
+/* valores en pesos: números finitos, hasta 2 decimales */
+function plata_(v, min) {
+  var n = Number(String(v == null ? '' : v).replace(/\s/g, ''));
+  if (!isFinite(n)) n = 0;
+  n = Math.round(n * 100) / 100;
+  if (Math.abs(n) > 1e13) throw Falla_('Valor fuera de rango.');
+  if (min != null && n < min) throw Falla_('Los valores no pueden ser negativos.');
+  return n;
+}
+function contConsec_(C, pref, anio, ancho) {
+  var k = pref + anio; C.consec[k] = (C.consec[k] || 0) + 1;
+  return pref + '-' + anio + '-' + ('000' + C.consec[k]).slice(-ancho);
+}
+function contCuenta_(C, id) { for (var i = 0; i < C.cuentas.length; i++) if (C.cuentas[i].id === id) return C.cuentas[i]; return null; }
+function contBuscar_(L, id) { for (var i = 0; i < L.length; i++) if (L[i].id === id) return L[i]; return null; }
+function contTotales_(d) {
+  var r = d.ret || {};
+  d.total = Math.round((d.base + d.iva + d.otros) * 100) / 100;
+  d.retTotal = Math.round(((r.fuente || 0) + (r.iva || 0) + (r.ica || 0) + (r.estampillas || 0) + (r.otras || 0)) * 100) / 100;
+  d.neto = Math.round((d.total - d.retTotal) * 100) / 100;
+  d.pagado = Math.round((d.pagos || []).reduce(function (a, p) { return a + p.valor; }, 0) * 100) / 100;
+  return d;
+}
+function contPagoLimpio_(C, p) {
+  if (!p || typeof p !== 'object') throw Falla_('No llegó el pago.');
+  var f = fechaOk_(p.fecha); if (!f) throw Falla_('Indique la fecha del pago.');
+  var v = plata_(p.valor, 0); if (!(v > 0)) throw Falla_('El valor del pago debe ser mayor que cero.');
+  if (!contCuenta_(C, p.cuenta)) throw Falla_('Elija la cuenta del pago.');
+  return { id: 'P' + aleatorio_(4).toUpperCase(), fecha: f, valor: v, cuenta: String(p.cuenta), ref: txt_(p.ref, 80), nota: txt_(p.nota, 300) };
+}
+function contDatos_() { var C = leerCont_(); return { ok: true, cfg: C.cfg, cuentas: C.cuentas, docs: C.docs, movs: C.movs }; }
+
+function contCuentaGuardar_(ses, q) {
+  var v = q.cuenta || {};
+  var cu = { nombre: txt_(v.nombre, 80), tipo: CU_TIPOS.indexOf(v.tipo) >= 0 ? v.tipo : 'BANCO', ref: txt_(v.ref, 40), socio: txt_(v.socio, 80),
+    saldoIni: plata_(v.saldoIni), fechaIni: fechaOk_(v.fechaIni) || Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd'), activa: v.activa !== false, nota: txt_(v.nota, 300) };
+  if (!cu.nombre) throw Falla_('Escriba el nombre de la cuenta.');
+  return conCandado_(function () {
+    var C = leerCont_(), prev = v.id ? contCuenta_(C, String(v.id)) : null;
+    if (v.id && !prev) throw Falla_('Esa cuenta ya no existe.', 'NO_EXISTE');
+    if (C.cuentas.some(function (x) { return x !== prev && x.nombre.toLowerCase() === cu.nombre.toLowerCase(); })) throw Falla_('Ya hay una cuenta con ese nombre.');
+    if (prev) Object.keys(cu).forEach(function (k) { prev[k] = cu[k]; });
+    else { cu.id = 'CU-' + aleatorio_(4).toUpperCase(); cu.creado = ahora_(); C.cuentas.push(cu); prev = cu; }
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_cuenta', prev.id + ' ' + prev.nombre);
+    return { ok: true, cuenta: prev };
+  });
+}
+function contCuentaEliminar_(ses, q) {
+  var id = String(q.id || '');
+  return conCandado_(function () {
+    var C = leerCont_(), cu = contCuenta_(C, id);
+    if (!cu) throw Falla_('Esa cuenta ya no existe.', 'NO_EXISTE');
+    var usada = C.docs.some(function (d) { return (d.pagos || []).some(function (p) { return p.cuenta === id; }); }) || C.movs.some(function (m) { return m.cuenta === id || m.destino === id; });
+    if (usada) throw Falla_('La cuenta tiene movimientos. Desactívela en lugar de eliminarla.');
+    C.cuentas = C.cuentas.filter(function (x) { return x.id !== id; });
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_cuenta_eliminada', id);
+    return { ok: true };
+  });
+}
+
+/* documento: INGRESO (factura o cuenta de cobro emitida) o GASTO (compra, servicio, gasto) */
+function contDocLimpio_(v) {
+  var clase = v.clase === 'INGRESO' ? 'INGRESO' : v.clase === 'GASTO' ? 'GASTO' : '';
+  if (!clase) throw Falla_('Tipo de documento no válido.');
+  var f = fechaOk_(v.fecha); if (!f) throw Falla_('Indique la fecha.');
+  var r = v.ret || {}, vida = Math.round(Number(v.activo && v.activo.vida) || 0);
+  var d = {
+    clase: clase, fecha: f, vence: fechaOk_(v.vence) || '', numero: txt_(v.numero, 40), tercero: txt_(v.tercero, 160), nit: txt_(v.nit, 30),
+    categoria: txt_(v.categoria, 80), concepto: txt_(v.concepto, 500), cotId: /^COT-\d{4}-\d{3,4}$/.test(String(v.cotId || '')) ? v.cotId : '',
+    base: plata_(v.base, 0), iva: plata_(v.iva, 0), otros: plata_(v.otros, 0),
+    ret: { fuente: plata_(r.fuente, 0), iva: plata_(r.iva, 0), ica: plata_(r.ica, 0), estampillas: plata_(r.estampillas, 0), otras: plata_(r.otras, 0) },
+    tipoSoporte: SOP_TIPOS.indexOf(v.tipoSoporte) >= 0 ? v.tipoSoporte : (clase === 'GASTO' ? 'FACTURA_ELECTRONICA' : 'FACTURA_ELECTRONICA'),
+    sinSoporte: !!v.sinSoporte, motivoSin: txt_(v.motivoSin, 200), deducible: v.deducible !== false, nota: txt_(v.nota, 1000),
+    activo: clase === 'GASTO' && vida > 0 ? { vida: Math.min(vida, 240), nombre: txt_(v.activo.nombre, 120) } : null,
+    anulado: !!v.anulado, motivoAnul: txt_(v.motivoAnul, 200)
+  };
+  if (d.vence && d.vence < d.fecha) throw Falla_('El vencimiento es anterior a la fecha.');
+  if (!d.tercero) throw Falla_(clase === 'INGRESO' ? 'Escriba el cliente.' : 'Escriba el proveedor o a quién se le pagó.');
+  if (!d.concepto && !d.categoria) throw Falla_('Escriba el concepto.');
+  if (!(d.base > 0)) throw Falla_('El valor (antes de IVA) debe ser mayor que cero.');
+  if (d.base + d.iva + d.otros - (d.ret.fuente + d.ret.iva + d.ret.ica + d.ret.estampillas + d.ret.otras) < 0) throw Falla_('Las retenciones superan el total del documento.');
+  return d;
+}
+function contDocGuardar_(ses, q) {
+  var v = q.doc || {}, d = contDocLimpio_(v), nuevo = !v.id, aviso = null;
+  var r = conCandado_(function () {
+    var C = leerCont_(), prev = null;
+    if (!nuevo) {
+      prev = contBuscar_(C.docs, String(v.id));
+      if (!prev) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+      if (prev.ver && v.ver !== prev.ver && !q.forzar) return { ok: false, codigo: 'CONFLICTO', error: 'Otra persona (' + nombreCorto_(prev.actPor) + ') modificó este registro. Recargue.' };
+      if (prev.clase !== d.clase) throw Falla_('No se puede cambiar el tipo de un registro guardado.');
+      Object.keys(d).forEach(function (k) { prev[k] = d[k]; });
+      contTotales_(prev);
+      if (prev.pagado > prev.neto + 1 && !prev.anulado) throw Falla_('Los pagos registrados (' + prev.pagado + ') superan el nuevo neto (' + prev.neto + '). Quite primero el pago que sobra.');
+      d = prev;
+    } else {
+      d.id = d.clase === 'INGRESO' ? contConsec_(C, 'IN', d.fecha.slice(0, 4), 3) : contConsec_(C, 'GA', d.fecha.slice(0, 4), 4);
+      d.pagos = []; d.soporte = null; d.creado = ahora_(); d.creadoPor = ses.email;
+      if (q.pagoInicial) {
+        var p = contPagoLimpio_(C, q.pagoInicial);
+        contTotales_(d);
+        if (p.valor > d.neto + 1) throw Falla_('El pago supera el valor neto del documento.');
+        d.pagos.push(p);
+      }
+      C.docs.push(d);
+    }
+    contTotales_(d);
+    d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
+    guardarCont_(C);
+    auditar_(ses.email, nuevo ? 'cont_' + d.clase.toLowerCase() + '_creado' : 'cont_' + d.clase.toLowerCase() + '_editado', d.id + ' ' + d.tercero + ' ' + d.total);
+    if (nuevo) aviso = { sec: 'contabilidad', url: '#contabilidad', ref: d.id,
+      ti: (d.clase === 'INGRESO' ? 'Factura registrada: ' : 'Gasto registrado: ') + d.tercero + ' · $' + miles_(d.total),
+      cu: (d.concepto || d.categoria) + (d.pagos.length ? ' · pagado' : '') + ' — por ' + nombreCorto_(ses.email) };
+    return { ok: true, doc: d };
+  });
+  if (r.ok && aviso) r.avisados = avisar_(ses.email, aviso);
+  return r;
+}
+function miles_(n) { return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+function contPago_(ses, q) {
+  var aviso = null;
+  var r = conCandado_(function () {
+    var C = leerCont_(), d = contBuscar_(C.docs, String(q.id || ''));
+    if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    if (d.anulado) throw Falla_('El documento está anulado.');
+    var p = contPagoLimpio_(C, q.pago);
+    contTotales_(d);
+    if (d.pagado + p.valor > d.neto + 1) throw Falla_('El pago supera el saldo pendiente ($' + miles_(d.neto - d.pagado) + ').');
+    d.pagos.push(p); contTotales_(d);
+    d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
+    guardarCont_(C);
+    auditar_(ses.email, d.clase === 'INGRESO' ? 'cont_recaudo' : 'cont_pago', d.id + ' ' + p.valor);
+    if (d.clase === 'INGRESO') aviso = { sec: 'contabilidad', url: '#contabilidad', ref: d.id, ti: 'Pago recibido: ' + d.tercero + ' · $' + miles_(p.valor),
+      cu: d.id + (d.numero ? ' (' + d.numero + ')' : '') + (d.pagado >= d.neto - 1 ? ' · queda pagada' : ' · saldo $' + miles_(d.neto - d.pagado)) + ' — por ' + nombreCorto_(ses.email) };
+    return { ok: true, doc: d };
+  });
+  if (r.ok && aviso) r.avisados = avisar_(ses.email, aviso);
+  return r;
+}
+function contPagoQuitar_(ses, q) {
+  return conCandado_(function () {
+    var C = leerCont_(), d = contBuscar_(C.docs, String(q.id || ''));
+    if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    var n = d.pagos.length;
+    d.pagos = d.pagos.filter(function (p) { return p.id !== String(q.pagoId || ''); });
+    if (d.pagos.length === n) throw Falla_('Ese pago ya no existe.');
+    contTotales_(d); d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_pago_quitado', d.id + ' ' + q.pagoId);
+    return { ok: true, doc: d };
+  });
+}
+function contDocEliminar_(ses, q) {
+  var id = String(q.id || '');
+  return conCandado_(function () {
+    var C = leerCont_(), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
+    if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    if (d.soporte && d.soporte.fileId) { try { DriveApp.getFileById(d.soporte.fileId).setTrashed(true); } catch (x) { /* ya no estaba */ } }
+    C.docs = C.docs.filter(function (x) { return x.id !== id; }); C.movs = C.movs.filter(function (x) { return x.id !== id; });
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_eliminado', id + ' ' + (d.tercero || '') + ' ' + (d.total || d.valor || ''));
+    return { ok: true };
+  });
+}
+
+/* movimiento de tesorería */
+function contMovGuardar_(ses, q) {
+  var v = q.mov || {};
+  var m = { tipo: MV_TIPOS.indexOf(v.tipo) >= 0 ? v.tipo : '', fecha: fechaOk_(v.fecha), cuenta: String(v.cuenta || ''), destino: String(v.destino || ''),
+    valor: plata_(v.valor, 0), tercero: txt_(v.tercero, 160), concepto: txt_(v.concepto, 300), nota: txt_(v.nota, 1000), cotId: /^COT-\d{4}-\d{3,4}$/.test(String(v.cotId || '')) ? v.cotId : '' };
+  if (!m.tipo) throw Falla_('Elija el tipo de movimiento.');
+  if (!m.fecha) throw Falla_('Indique la fecha.');
+  if (!(m.valor > 0)) throw Falla_('El valor debe ser mayor que cero.');
+  var doble = m.tipo === 'TRANSFERENCIA' || m.tipo === 'REEMBOLSO';
+  if (!doble) m.destino = '';
+  return conCandado_(function () {
+    var C = leerCont_();
+    if (!contCuenta_(C, m.cuenta)) throw Falla_('Elija la cuenta.');
+    if (doble && (!contCuenta_(C, m.destino) || m.destino === m.cuenta)) throw Falla_('Elija una cuenta de destino distinta a la de origen.');
+    if (m.tipo === 'REEMBOLSO' && contCuenta_(C, m.destino).tipo !== 'SOCIO') throw Falla_('El reembolso va a la cuenta (bolsillo) de un socio.');
+    var prev = v.id ? contBuscar_(C.movs, String(v.id)) : null;
+    if (v.id && !prev) throw Falla_('Ese movimiento ya no existe.', 'NO_EXISTE');
+    if (prev) {
+      if (prev.ver && v.ver !== prev.ver && !q.forzar) return { ok: false, codigo: 'CONFLICTO', error: 'Otra persona modificó este movimiento. Recargue.' };
+      Object.keys(m).forEach(function (k) { prev[k] = m[k]; }); m = prev;
+    } else {
+      m.id = contConsec_(C, 'MV', m.fecha.slice(0, 4), 4); m.soporte = null; m.creado = ahora_(); m.creadoPor = ses.email;
+      C.movs.push(m);
+    }
+    m.act = ahora_(); m.actPor = ses.email; m.ver = aleatorio_(4);
+    guardarCont_(C);
+    auditar_(ses.email, prev ? 'cont_mov_editado' : 'cont_mov_creado', m.id + ' ' + m.tipo + ' ' + m.valor);
+    return { ok: true, mov: m };
+  });
+}
+
+function contCfg_(ses, q) {
+  var v = q.cfg || {}, pres = {};
+  Object.keys(v.presupuesto || {}).slice(0, 80).forEach(function (k) { var n = plata_(v.presupuesto[k]); if (n > 0) pres[txt_(k, 80)] = n; });
+  var cfg = { tarifaRST: Math.max(0, Math.min(20, Number(v.tarifaRST) || 0)), ivaResp: !!v.ivaResp, ivaTarifa: Math.max(0, Math.min(30, Number(v.ivaTarifa) || 19)),
+    empresa: txt_(v.empresa, 120), nit: txt_(v.nit, 30), presupuesto: pres,
+    catsGasto: (Array.isArray(v.catsGasto) ? v.catsGasto : []).slice(0, 40).map(function (c) { return { n: txt_(c && c.n, 80), g: ['COSTO', 'ADMIN', 'IMPUESTO', 'ACTIVO', 'FINANCIERO'].indexOf(c && c.g) >= 0 ? c.g : 'ADMIN' }; }).filter(function (c) { return c.n; }),
+    catsIngreso: (Array.isArray(v.catsIngreso) ? v.catsIngreso : []).slice(0, 20).map(function (c) { return txt_(c, 80); }).filter(Boolean) };
+  return conCandado_(function () {
+    var C = leerCont_(); C.cfg = cfg; guardarCont_(C);
+    auditar_(ses.email, 'cont_ajustes', 'RST ' + cfg.tarifaRST + '% · IVA ' + (cfg.ivaResp ? 'sí' : 'no'));
+    return { ok: true, cfg: cfg };
+  });
+}
+
+/* soportes en Drive: Contabilidad/AAAA/MM - Mes */
+function carpetaCont_(fecha) {
+  var y = String(fecha).slice(0, 4), m = Number(String(fecha).slice(5, 7));
+  return hija_(hija_(hija_(raiz_(), 'Contabilidad'), y), ('0' + m).slice(-2) + ' - ' + MESES_[m - 1]);
+}
+function contSoporte_(ses, q) {
+  var b = bytesDe_(q.b64);
+  if (b.length < 200) throw Falla_('El archivo llegó vacío.');
+  if (b.length > CFG.MAX_FOTO) throw Falla_('El soporte pesa más de 10 MB.');
+  var mime = empiezaCon_(b, [0xFF, 0xD8, 0xFF]) ? 'image/jpeg' : empiezaCon_(b, [0x89, 0x50, 0x4E, 0x47]) ? 'image/png' : empiezaCon_(b, [0x25, 0x50, 0x44, 0x46]) ? 'application/pdf' : '';
+  if (!mime) throw Falla_('El soporte debe ser una foto (JPG o PNG) o un PDF.');
+  return conCandado_(function () {
+    var C = leerCont_(), id = String(q.id || ''), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
+    if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    if (d.soporte && d.soporte.fileId) { try { DriveApp.getFileById(d.soporte.fileId).setTrashed(true); } catch (x) { /* ya no estaba */ } }
+    var ext = mime === 'application/pdf' ? '.pdf' : mime === 'image/png' ? '.png' : '.jpg';
+    var nombre = (d.id + ' · ' + (d.tercero || d.concepto || d.tipo || '') + ' · ' + d.fecha).replace(/[\\/:*?"<>|]/g, '-').slice(0, 140) + ext;
+    var f = carpetaCont_(d.fecha).createFile(Utilities.newBlob(b, mime, nombre));
+    f.setDescription('Soporte de ' + d.id + ' — ' + (d.concepto || d.categoria || '') + ' — cargado por ' + ses.email);
+    d.soporte = { fileId: f.getId(), url: f.getUrl(), nombre: nombre, mime: mime, bytes: b.length, t: ahora_() };
+    d.sinSoporte = false; d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_soporte', d.id);
+    return { ok: true, soporte: d.soporte, ver: d.ver };
+  });
+}
+function contSoporteLeer_(q) {
+  var C = leerCont_(), id = String(q.id || ''), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
+  if (!d || !d.soporte) return { ok: false, error: 'Ese registro no tiene soporte.' };
+  var f; try { f = DriveApp.getFileById(d.soporte.fileId); } catch (x) { return { ok: false, error: 'El soporte ya no está en Drive.' }; }
+  if (f.isTrashed()) return { ok: false, error: 'El soporte está en la papelera de Drive.' };
+  var bl = f.getBlob();
+  return { ok: true, url: 'data:' + bl.getContentType() + ';base64,' + Utilities.base64Encode(bl.getBytes()), nombre: d.soporte.nombre, drive: d.soporte.url };
+}
+function contSoporteQuitar_(ses, q) {
+  return conCandado_(function () {
+    var C = leerCont_(), id = String(q.id || ''), d = contBuscar_(C.docs, id) || contBuscar_(C.movs, id);
+    if (!d) throw Falla_('Ese registro ya no existe.', 'NO_EXISTE');
+    if (d.soporte && d.soporte.fileId) { try { DriveApp.getFileById(d.soporte.fileId).setTrashed(true); } catch (x) { /* ya no estaba */ } }
+    d.soporte = null; d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_soporte_quitado', id);
+    return { ok: true, ver: d.ver };
+  });
+}
+function contExport_(ses, q) {
+  var b = bytesDe_(q.b64);
+  if (b.length > CFG.MAX_EXPORT) throw Falla_('El archivo supera 36 MB.');
+  if (!empiezaCon_(b, [0x50, 0x4B])) throw Falla_('Formato de exportación no válido.');
+  var nombre = (txt_(q.nombre, 160).replace(/\.xlsx$/i, '').replace(/[\\/:*?"<>|]/g, '-') || 'Contabilidad') + '.xlsx';
+  var carpeta = hija_(hija_(raiz_(), 'Contabilidad'), 'Exportes para el contador'), prev = carpeta.getFilesByName(nombre);
+  while (prev.hasNext()) prev.next().setTrashed(true);
+  var f = carpeta.createFile(Utilities.newBlob(b, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', nombre));
+  auditar_(ses.email, 'cont_export', nombre);
+  return { ok: true, url: f.getUrl(), nombre: nombre };
+}
+function contCarpeta_() { return { ok: true, url: hija_(raiz_(), 'Contabilidad').getUrl() }; }
 
 /* ============================================================ avisos y notificaciones push (1.9.0)
    Avisos por usuario en _sistema/_avisos.json (campana de la app y contador del ícono). Cada aviso nuevo dispara un

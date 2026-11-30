@@ -15,15 +15,16 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261129b">
-<script src="config.js?v=20261126a"></script>
+<link rel="stylesheet" href="app.css?v=20261129c">
+<script src="config.js?v=20261129c"></script>
 <script src="comun.js?v=20261126a" defer></script>
-<script src="app.js?v=20261129b" defer></script>
+<script src="app.js?v=20261129c" defer></script>
 <script src="exportar.js?v=20261126a" defer></script>
 <script src="cotizar.js?v=20261126a" defer></script>
 <script src="cotdoc.js?v=20261126a" defer></script>
 <script src="agenda.js?v=20261129b" defer></script>
 <script src="avisos.js?v=20261126b" defer></script>
+<script src="contab.js?v=20261129c" defer></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -61,6 +62,9 @@
   <symbol id="i-campana" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
   <symbol id="i-cotiz" viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M13 11.5c-.4-.6-1.1-1-2-1-1.2 0-2 .6-2 1.5 0 2 4 1 4 3 0 .9-.8 1.5-2 1.5-.9 0-1.7-.4-2.1-1M11 9.5v1M11 16.5v1"/></symbol>
   <symbol id="i-wa" viewBox="0 0 24 24"><path d="M4.5 19.5l1.2-3.6A8 8 0 1 1 9 19.1z"/><path d="M9.2 8.8c.2 2.6 2.4 5 5 5.6l1-1.2-1.6-1-1 .6c-.8-.4-1.6-1.2-2-2l.6-1-1-1.6z"/></symbol>
+  <symbol id="i-conta" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11h0M8 14.5h2M12 14.5h2M8 18h2M12 18h2"/><path d="M16 14v4.5"/></symbol>
+  <symbol id="i-descarga" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11.5l-7.8 7.8a5 5 0 0 1-7-7L13 4.5a3.3 3.3 0 0 1 4.7 4.7l-7.8 7.8a1.7 1.7 0 0 1-2.4-2.4l7.1-7.1"/></symbol>
   <symbol id="i-escudo" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol>
 </svg>
 
@@ -136,6 +140,9 @@
     <a data-v="cotizaciones"><svg class="i"><use href="#i-cotiz"/></svg>Cotizaciones</a>
     <a data-v="agenda"><svg class="i"><use href="#i-cal"/></svg>Agenda</a>
     <div class="sep solo-creador"></div>
+    <div class="tit solo-creador">Finanzas</div>
+    <a data-v="contabilidad" class="solo-creador"><svg class="i"><use href="#i-conta"/></svg>Contabilidad</a>
+    <div class="sep solo-creador"></div>
     <div class="tit solo-creador">Administración</div>
     <a data-v="usuarios" class="solo-creador"><svg class="i"><use href="#i-users"/></svg>Usuarios</a>
     <a data-v="auditoria" class="solo-creador"><svg class="i"><use href="#i-log"/></svg>Registro de actividad</a>
@@ -192,6 +199,7 @@
     <section class="vista" id="v-cotizaciones"></section>
     <section class="vista" id="v-cotizacion"></section>
     <section class="vista" id="v-agenda"></section>
+    <section class="vista" id="v-contabilidad"></section>
     <section class="vista" id="v-usuarios"></section>
     <section class="vista" id="v-auditoria"></section>
     <section class="vista" id="v-cuenta"></section>

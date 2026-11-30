@@ -217,14 +217,14 @@ async function route() {
   if (S.inf) await guardarAhora();
   if (p[0] === 'cotizacion' && p[1] && M.abrirCot) { ver('cotizacion'); return M.abrirCot(decodeURIComponent(p[1]), p[2]); }
   if (p[0] === 'cotizaciones' || p[0] === 'agenda') return ver(p[0]);
-  if ((p[0] === 'usuarios' || p[0] === 'auditoria') && esCreador()) return ver(p[0]);
+  if ((p[0] === 'usuarios' || p[0] === 'auditoria' || p[0] === 'contabilidad') && esCreador()) return ver(p[0]);
   if (p[0] === 'cuenta') return ver('cuenta');
   return ver('informes');
 }
 function ver(v) {
   $$('#side a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === v || (v === 'editor' && a.dataset.v === 'informes') || (v === 'cotizacion' && a.dataset.v === 'cotizaciones')));
   $$('.vista').forEach((s) => s.classList.toggle('on', s.id === 'v-' + v));
-  const t = { informes: 'Informes de inspección', usuarios: 'Usuarios', auditoria: 'Registro de actividad', cuenta: 'Mi cuenta', cotizaciones: 'Cotizaciones', cotizacion: 'Cotización', agenda: 'Agenda de visitas y trabajos' }[v];
+  const t = { informes: 'Informes de inspección', usuarios: 'Usuarios', auditoria: 'Registro de actividad', cuenta: 'Mi cuenta', cotizaciones: 'Cotizaciones', cotizacion: 'Cotización', agenda: 'Agenda de visitas y trabajos', contabilidad: 'Contabilidad' }[v];
   if (t) $('#ctx-t').textContent = t;
   window.scrollTo(0, 0);
   if (v === 'informes') cargarLista();
@@ -234,6 +234,7 @@ function ver(v) {
   const M = window.HRMod || {};
   if (v === 'cotizaciones' && M.listaCot) M.listaCot();
   if (v === 'agenda' && M.agenda) M.agenda();
+  if (v === 'contabilidad' && M.contab) M.contab();
 }
 
 /* ============================================================ lista de informes */
@@ -1399,7 +1400,7 @@ function anotar(o, alCerrar) {
 /* ============================================================ guardado automático */
 function setSync(c, t) { const s = $('#sync'); s.className = c; $('#sync-t').textContent = t; }
 /* utilidades compartidas con los módulos Cotizaciones y Agenda (cotizar.js, agenda.js) */
-HR.ui = { $, $$, ico, uid, sleep, pn, hoy, hace, abrirModal, cerrarModal, confirmar, setSync, ver, cargarLeaflet, capaOSM, pinHR: (g) => pinHR(g, true),
+HR.ui = { $, $$, ico, uid, sleep, pn, hoy, hace, abrirModal, cerrarModal, confirmar, setSync, ver, cargarLeaflet, capaOSM, comprimir, pinHR: (g) => pinHR(g, true),
   esCreador: () => esCreador(), esLector: () => esLector(),
   crearInforme: async (general) => {
     const r = await apiOk('crear', { informe: { estado: 'BORRADOR', general: Object.assign({ tipo: 'CCTV con equipo robotizado', departamento: 'Quindío', equipo: C.EQUIPO_DEFECTO, fechaInspeccion: hoy(), fechaInforme: hoy() }, general),
