@@ -273,9 +273,9 @@ function vDocs(clase) {
       ${ing ? kp('Retenciones que le practicaron', pesos(enP.reduce((s, d) => s + d.retTotal, 0)), 'anticipos a su favor') : kp('Sin soporte', sinSop, sinSop ? 'pendientes de cargar' : 'todo soportado', sinSop ? 'alerta' : '')}</div>
     <div class="tools"><label class="buscar">${ico('buscar')}<input id="ct-q" type="search" placeholder="${ing ? 'Buscar cliente, factura o concepto' : 'Buscar proveedor, concepto o categoría'}" value="${esc(K.q)}" aria-label="Buscar"></label>
       <div class="chips" id="ct-f">${chips.map(([k, l]) => `<button class="chip${f === k ? ' on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
-      ${!ing && cats.length ? `<select class="inp ct-cat" id="ct-cat" aria-label="Categoría"><option value="">Todas las categorías</option>${cats.map((c) => `<option${c === K.fCat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}</div>
+      ${!ing && cats.length ? `<select class="inp ct-cat" id="ct-cat" aria-label="Categoría"><option value="">Todas las categorías</option>${cats.map((c) => `<option${c === K.fCat ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}<button class="btn sm ct-impb" data-ct="importar" data-clase="${clase}">${ico('subir')}Importar desde Excel</button></div>
     <div id="ct-lista">${F.length ? tablaDocs(F, ing) : `<div class="vacio"><h3>${L.length ? 'Sin resultados' : ing ? 'Aún no hay ingresos' : 'Aún no hay gastos'}</h3><p>${L.length ? 'Cambie el período o el filtro.' : ing ? 'Registre cada factura o cuenta de cobro que emita: así la app lleva la cartera y las retenciones.' : 'Registre cada gasto con la foto o el PDF del soporte. Si no hay soporte, también se puede.'}</p>
-      ${L.length ? '' : `<p style="margin-top:14px"><button class="btn pri" data-ct="${ing ? 'ingreso' : 'gasto'}">${ico('mas')}${ing ? 'Registrar ingreso' : 'Registrar gasto'}</button></p>`}</div>`}</div>`;
+      ${L.length ? '' : `<p style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn pri" data-ct="${ing ? 'ingreso' : 'gasto'}">${ico('mas')}${ing ? 'Registrar ingreso' : 'Registrar gasto'}</button><button class="btn" data-ct="importar" data-clase="${clase}">${ico('subir')}Importar desde Excel</button></p>`}</div>`}</div>`;
   const qi = $('#ct-q'); qi.addEventListener('input', () => { K.q = qi.value; const p = qi.selectionStart; vDocs(clase); const n = $('#ct-q'); n.focus(); n.setSelectionRange(p, p); });
   $('#ct-f').addEventListener('click', (e) => { const b = e.target.closest('[data-f]'); if (!b) return; if (ing) K.fIng = b.dataset.f; else K.fGas = b.dataset.f; vDocs(clase); });
   const cs = $('#ct-cat'); if (cs) cs.addEventListener('change', () => { K.fCat = cs.value; vDocs(clase); });
@@ -706,6 +706,209 @@ async function cuentasBase() {
   });
 }
 
+/* ============================================================ importar gastos e ingresos desde Excel
+   1) Se descarga el formato (hoja de datos con listas desplegables, hoja «Listas» y hoja «Instrucciones»).
+   2) Se carga el archivo diligenciado: se revisa fila por fila en la app (errores y posibles duplicados) y se importa
+      todo en un solo envío; el servidor vuelve a validar y, si una fila falla, no guarda ninguna. */
+const COLS = {
+  GASTO: [['fecha', 'Fecha', 'fecha', 1], ['tercero', 'Proveedor', 'txt', 1], ['nit', 'NIT o cédula', 'txt'], ['categoria', 'Categoría', 'cat', 1], ['concepto', 'Concepto', 'txt'],
+    ['numero', 'No. factura', 'txt'], ['tipoSoporte', 'Tipo de soporte', 'sop'], ['base', 'Valor antes de IVA', 'num', 1], ['iva', 'IVA', 'num'], ['otros', 'Otros impuestos', 'num'],
+    ['r.fuente', 'Retención en la fuente', 'num'], ['r.iva', 'ReteIVA', 'num'], ['r.ica', 'ReteICA', 'num'], ['r.otras', 'Otras deducciones', 'num'],
+    ['cuenta', 'Pagado desde (cuenta)', 'cuenta'], ['fechaPago', 'Fecha de pago', 'fecha'], ['vence', 'Vence', 'fecha'], ['cotId', 'Cotización', 'cot'], ['motivoSin', 'Sin soporte (motivo)', 'txt'], ['nota', 'Notas', 'txt']],
+  INGRESO: [['fecha', 'Fecha', 'fecha', 1], ['tercero', 'Cliente', 'txt', 1], ['nit', 'NIT o cédula', 'txt'], ['categoria', 'Categoría', 'cat', 1], ['concepto', 'Concepto', 'txt'],
+    ['numero', 'No. factura o cuenta de cobro', 'txt'], ['base', 'Valor antes de IVA', 'num', 1], ['iva', 'IVA', 'num'],
+    ['r.fuente', 'Retención en la fuente', 'num'], ['r.iva', 'ReteIVA', 'num'], ['r.ica', 'ReteICA', 'num'], ['r.estampillas', 'Estampillas', 'num'], ['r.otras', 'Otras deducciones', 'num'],
+    ['cuenta', 'Recibido en (cuenta)', 'cuenta'], ['fechaPago', 'Fecha de pago', 'fecha'], ['vence', 'Vence', 'fecha'], ['cotId', 'Cotización', 'cot'], ['nota', 'Notas', 'txt']]
+};
+const AYUDA_COL = {
+  fecha: 'Fecha del documento, dd/mm/aaaa.', tercero: 'Nombre como aparece en la factura.', nit: 'Opcional.', categoria: 'Una de la lista (hoja «Listas»).',
+  concepto: 'Qué se compró o qué se cobró.', numero: 'Número de la factura o del documento.', tipoSoporte: 'Uno de la lista. Vacío = factura electrónica.',
+  base: 'Valor antes de IVA, en pesos, sin signos.', iva: 'Valor del IVA en pesos (o escriba 19% para calcularlo).', otros: 'Impoconsumo u otros impuestos.',
+  'r.fuente': 'Retención en la fuente.', 'r.iva': 'ReteIVA.', 'r.ica': 'ReteICA.', 'r.estampillas': 'Estampillas que descuenta la entidad.', 'r.otras': 'Otros descuentos.',
+  cuenta: 'Nombre de la cuenta (hoja «Listas»). Vacío = queda pendiente de pago.', fechaPago: 'Vacío = la misma fecha del documento.', vence: 'Fecha de vencimiento, si queda pendiente.',
+  cotId: 'Código de la cotización (COT-AAAA-NNN), si es de un trabajo.', motivoSin: 'Si no hay soporte, escriba el motivo. El soporte se carga después desde la app.', nota: 'Opcional.'
+};
+const libsImp = {};
+const cargarLib = (src) => libsImp[src] || (libsImp[src] = new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => { delete libsImp[src]; rej(new Error('No se pudo cargar ' + src)); }; document.head.appendChild(s); }));
+const nombreClase = (cl) => (cl === 'INGRESO' ? 'Ingresos' : 'Gastos');
+const nCol = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+
+async function descargarFormato(clase) {
+  const pr = HR.progreso('Preparando el formato…'); pr.set(0.3);
+  try {
+    await Promise.all([cargarXLSX(), cargarLib('lib/jszip-3.10.1.min.js')]);
+    const X = window.XLSX, wb = X.utils.book_new(), C = COLS[clase], ing = clase === 'INGRESO';
+    const cats = ing ? catsI() : catsG().map((c) => c[0]);
+    const cuentas = K.cuentas.filter((c) => c.activa !== false).map((c) => c.nombre);
+    const cots = ((HR.cotIndice ? HR.cotIndice() : []) || []).map((c) => c.id);
+    const sops = Object.values(SOP);
+    // hoja de datos: solo encabezados
+    const ws = X.utils.aoa_to_sheet([C.map((c) => c[1] + (c[3] ? ' *' : ''))]);
+    ws['!cols'] = C.map((c) => ({ wch: c[2] === 'txt' && /tercero|concepto|nota|motivoSin/.test(c[0]) ? 32 : c[2] === 'cat' || c[2] === 'cuenta' ? 30 : c[2] === 'fecha' ? 13 : 16 }));
+    ws['!ref'] = 'A1:' + nCol(C.length - 1) + '501';
+    X.utils.book_append_sheet(wb, ws, nombreClase(clase));
+    // listas
+    const largo = Math.max(cats.length, cuentas.length, sops.length, cots.length, 1);
+    const L = [['Categorías', 'Cuentas', 'Tipos de soporte', 'Cotizaciones']];
+    for (let i = 0; i < largo; i++) L.push([cats[i] || '', cuentas[i] || '', ing ? '' : sops[i] || '', cots[i] || '']);
+    const wl = X.utils.aoa_to_sheet(L); wl['!cols'] = [{ wch: 44 }, { wch: 36 }, { wch: 40 }, { wch: 16 }];
+    X.utils.book_append_sheet(wb, wl, 'Listas');
+    // instrucciones con un ejemplo
+    const ej = ing ? { fecha: '05/12/2026', tercero: 'Conjunto Residencial Ejemplo', nit: '900123456-7', categoria: 'Inspección CCTV', concepto: 'Inspección CCTV de 658 m de red', numero: 'FE-001', base: 9343600, 'r.fuente': 373744, cuenta: cuentas[0] || '', fechaPago: '', vence: '04/01/2027' }
+      : { fecha: '05/12/2026', tercero: 'Estación de servicio', categoria: 'Transporte y combustible', concepto: 'Gasolina para la inspección', base: 120000, cuenta: cuentas.find((c) => /bolsillo/i.test(c)) || cuentas[0] || '', fechaPago: '05/12/2026' };
+    const I = [['Cómo diligenciar el formato de ' + nombreClase(clase).toLowerCase() + ' de HYDRO-ROV'], [],
+      ['1. Escriba un registro por fila en la hoja «' + nombreClase(clase) + '», desde la fila 2. Las columnas con * son obligatorias.'],
+      ['2. Categoría, cuenta, tipo de soporte y cotización tienen lista desplegable (vienen de la hoja «Listas»).'],
+      ['3. Si escribe la cuenta, el registro queda pagado por el valor neto en esa fecha de pago. Si la deja vacía, queda pendiente.'],
+      ['4. Valores en pesos, sin el signo $. Fechas en formato dd/mm/aaaa.'],
+      ['5. Guarde el archivo y cárguelo en la app (Contabilidad → ' + nombreClase(clase) + ' → Importar desde Excel). La app le muestra cada fila antes de guardar.'],
+      ['6. Las fotos o PDF de los soportes se cargan después, abriendo cada registro en la app.'], [],
+      ['Columna', 'Qué escribir', 'Ejemplo'], ...C.map((c) => [c[1] + (c[3] ? ' *' : ''), AYUDA_COL[c[0]] || '', ej[c[0]] == null ? '' : ej[c[0]]])];
+    const wi = X.utils.aoa_to_sheet(I); wi['!cols'] = [{ wch: 30 }, { wch: 80 }, { wch: 34 }];
+    X.utils.book_append_sheet(wb, wi, 'Instrucciones');
+    // listas desplegables: se agregan al XML de la hoja de datos
+    const data = X.write(wb, { type: 'array', bookType: 'xlsx' });
+    const zip = await window.JSZip.loadAsync(data), ruta = 'xl/worksheets/sheet1.xml';
+    let xml = await zip.file(ruta).async('string');
+    const fin = (n) => (n > 0 ? n + 1 : 2);
+    const listas = { cat: `Listas!$A$2:$A$${fin(cats.length)}`, cuenta: `Listas!$B$2:$B$${fin(cuentas.length)}`, sop: `Listas!$C$2:$C$${fin(sops.length)}`, cot: `Listas!$D$2:$D$${fin(cots.length)}` };
+    const dv = C.map((c, i) => {
+      const col = nCol(i), rg = `${col}2:${col}501`;
+      if (listas[c[2]] && !(c[2] === 'sop' && ing)) return `<dataValidation type="list" allowBlank="1" showErrorMessage="${c[2] === 'cot' ? 0 : 1}" errorTitle="Valor no válido" error="Elija un valor de la lista." sqref="${rg}"><formula1>${listas[c[2]]}</formula1></dataValidation>`;
+      if (c[2] === 'fecha') return `<dataValidation type="date" operator="greaterThan" allowBlank="1" showErrorMessage="1" errorTitle="Fecha no válida" error="Escriba la fecha como dd/mm/aaaa." sqref="${rg}"><formula1>36526</formula1></dataValidation>`;
+      return '';
+    }).filter(Boolean);
+    const bloque = `<dataValidations count="${dv.length}">${dv.join('')}</dataValidations>`;
+    const m = xml.match(/<\/sheetData>(\s*<autoFilter[^>]*\/>)?(\s*<mergeCells[\s\S]*?<\/mergeCells>)?/);
+    xml = m ? xml.replace(m[0], m[0] + bloque) : xml.replace('</worksheet>', bloque + '</worksheet>');
+    zip.file(ruta, xml);
+    const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `HYDRO-ROV - Formato de ${nombreClase(clase).toLowerCase()}.xlsx`;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  } catch (err) { HR.toast(esc(err.message), 'err'); } finally { pr.fin(); }
+}
+
+/* ---------- lectura del archivo diligenciado */
+function fechaDe(v, X) {
+  if (v == null || v === '') return '';
+  if (typeof v === 'number' && isFinite(v)) { const p = X.SSF.parse_date_code(v); return p ? `${p.y}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}` : null; }
+  if (v instanceof Date && !isNaN(v)) return iso(v);
+  const t = String(v).trim();
+  let m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
+  if (m) { const y = m[3].length === 2 ? '20' + m[3] : m[3]; const s = `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`; return isNaN(D(s)) || Number(m[2]) > 12 ? null : s; }
+  m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  return null;
+}
+const clave = (s) => sinTilde(s).replace(/[*()]/g, '').replace(/\s+/g, ' ').trim();
+async function leerArchivo(file, clase) {
+  await cargarXLSX();
+  const X = window.XLSX, wb = X.read(await file.arrayBuffer(), { type: 'array' });
+  const hoja = wb.Sheets[nombreClase(clase)] || wb.Sheets[wb.SheetNames.find((n) => !/^(listas|instrucciones)$/i.test(n))];
+  if (!hoja) throw new Error('El archivo no tiene una hoja de datos.');
+  const filas = X.utils.sheet_to_json(hoja, { header: 1, raw: true, defval: '' });
+  const C = COLS[clase], hi = filas.findIndex((f) => f.some((c) => clave(c) === 'fecha'));
+  if (hi < 0) throw new Error('No encontré la fila de encabezados (con la columna «Fecha»). Use el formato descargado.');
+  const pos = {}; filas[hi].forEach((h, i) => { const k = clave(h); const c = C.find((x) => clave(x[1]) === k); if (c) pos[c[0]] = i; });
+  const faltan = C.filter((c) => c[3] && pos[c[0]] == null).map((c) => c[1]);
+  if (faltan.length) throw new Error('Faltan columnas obligatorias: ' + faltan.join(', ') + '. Use el formato descargado.');
+  const cats = (clase === 'INGRESO' ? catsI() : catsG().map((c) => c[0])), sopK = Object.entries(SOP);
+  const out = [];
+  filas.slice(hi + 1).forEach((f, j) => {
+    const v = (k) => (pos[k] == null ? '' : f[pos[k]]);
+    if (C.every((c) => String(v(c[0]) ?? '').trim() === '')) return;
+    const fila = hi + j + 2, err = [];
+    const d = { clase, ret: {}, deducible: true };
+    const fe = fechaDe(v('fecha'), X); if (!fe) err.push('fecha no válida'); d.fecha = fe || '';
+    d.tercero = String(v('tercero')).trim(); if (!d.tercero) err.push(clase === 'INGRESO' ? 'falta el cliente' : 'falta el proveedor');
+    d.nit = String(v('nit')).trim(); d.concepto = String(v('concepto')).trim(); d.numero = String(v('numero')).trim(); d.nota = String(v('nota')).trim();
+    const ct = String(v('categoria')).trim(), cm = cats.find((c) => clave(c) === clave(ct));
+    if (!ct) err.push('falta la categoría'); else if (!cm) err.push(`categoría «${ct}» no está en la lista`); d.categoria = cm || ct;
+    const n = (k) => { const x = v(k); if (typeof x === 'number') return x; const t = String(x).trim(); if (!t) return 0; if (/%$/.test(t)) return null; return num(t); };
+    d.base = n('base'); if (!(d.base > 0)) err.push('falta el valor antes de IVA');
+    const ivaT = String(v('iva')).trim(); d.iva = /%$/.test(ivaT) ? Math.round((d.base * num(ivaT)) / 100) : n('iva') || 0;
+    d.otros = n('otros') || 0;
+    ['fuente', 'iva', 'ica', 'estampillas', 'otras'].forEach((k) => { d.ret[k] = n('r.' + k) || 0; });
+    if ([d.base, d.iva, d.otros, ...Object.values(d.ret)].some((x) => x < 0)) err.push('hay valores negativos');
+    d.total = r2(d.base + d.iva + d.otros); d.retTotal = r2(Object.values(d.ret).reduce((s, x) => s + x, 0)); d.neto = r2(d.total - d.retTotal);
+    if (d.neto < 0) err.push('las retenciones superan el total');
+    const ve = fechaDe(v('vence'), X); if (ve === null) err.push('vencimiento no válido'); d.vence = ve || '';
+    if (d.vence && d.fecha && d.vence < d.fecha) err.push('vence antes de la fecha');
+    const cot = String(v('cotId')).trim().toUpperCase(); if (cot && !/^COT-\d{4}-\d{3,4}$/.test(cot)) err.push(`cotización «${cot}» no válida`); d.cotId = /^COT-\d{4}-\d{3,4}$/.test(cot) ? cot : '';
+    if (clase === 'GASTO') {
+      const ts = clave(v('tipoSoporte')), sm = sopK.find(([k, l]) => clave(l) === ts || clave(k.replace(/_/g, ' ')) === ts);
+      if (ts && !sm) err.push('tipo de soporte no está en la lista'); d.tipoSoporte = sm ? sm[0] : 'FACTURA_ELECTRONICA';
+      d.motivoSin = String(v('motivoSin')).trim(); d.sinSoporte = !!d.motivoSin;
+    }
+    const cu = String(v('cuenta')).trim();
+    let pago = null;
+    if (cu) {
+      const c = K.cuentas.find((x) => clave(x.nombre) === clave(cu)) || K.cuentas.find((x) => x.tipo === 'SOCIO' && clave(x.socio || '') === clave(cu));
+      if (!c) err.push(`cuenta «${cu}» no existe`);
+      const fp = fechaDe(v('fechaPago'), X); if (fp === null) err.push('fecha de pago no válida');
+      pago = c ? { cuenta: c.id, fecha: fp || d.fecha, nombre: c.nombre } : null;
+    }
+    const dup = !err.length && K.docs.some((x) => x.clase === clase && !x.anulado && x.fecha === d.fecha && clave(x.tercero) === clave(d.tercero) && Math.abs(x.total - d.total) < 1 && (x.numero || '') === d.numero);
+    out.push({ fila, doc: d, pago, err, dup });
+  });
+  // repetidos dentro del mismo archivo
+  out.forEach((r, i) => { if (!r.err.length && out.slice(0, i).some((o) => o.doc.fecha === r.doc.fecha && clave(o.doc.tercero) === clave(r.doc.tercero) && Math.abs(o.doc.total - r.doc.total) < 1 && o.doc.numero === r.doc.numero)) r.dup = true; });
+  return out;
+}
+
+function importar(clase) {
+  const ing = clase === 'INGRESO', st = { filas: null, dups: false };
+  const md = abrirModal(`<div class="mh"><h3>Importar ${nombreClase(clase).toLowerCase()} desde Excel</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
+    <div class="mb ct-imp-b">
+      <div class="ct-paso"><b>1</b><div><h4>Descargue el formato</h4><p>Trae las columnas, listas desplegables con sus categorías, cuentas${ing ? '' : ', tipos de soporte'} y cotizaciones, e instrucciones con un ejemplo.</p>
+        <button type="button" class="btn sm" data-x="formato">${ico('descarga')}Descargar formato de ${nombreClase(clase).toLowerCase()}</button></div></div>
+      <div class="ct-paso"><b>2</b><div><h4>Cargue el archivo diligenciado</h4><p>La app revisa cada fila antes de guardar. Si una fila tiene un error, no se importa nada hasta corregirla.</p>
+        <label class="btn sm pri ct-file">${ico('subir')}Elegir archivo Excel<input type="file" id="imp-f" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label></div></div>
+      <div id="imp-prev"></div></div>
+    <div class="mf"><button class="btn" data-x="cerrar">Cancelar</button><button class="btn pri" data-x="importar" disabled>Importar</button></div>`);
+  md.classList.add('ct-md');
+  const boton = md.querySelector('[data-x="importar"]');
+  const pintarPrev = () => {
+    const F = st.filas, malas = F.filter((r) => r.err.length), dups = F.filter((r) => r.dup && !r.err.length);
+    const van = F.filter((r) => !r.err.length && (!r.dup || st.dups));
+    const tot = van.reduce((s, r) => s + r.doc.total, 0);
+    md.querySelector('#imp-prev').innerHTML = `<div class="ct-imp-res"><span class="ok">${F.length - malas.length - dups.length} listas</span>${malas.length ? `<span class="rojo">${malas.length} con errores</span>` : ''}${dups.length ? `<span class="am">${dups.length} posible${dups.length === 1 ? '' : 's'} duplicado${dups.length === 1 ? '' : 's'}</span>` : ''}<span>Total ${pesos(tot)}</span></div>
+      ${dups.length ? `<label class="chk"><input type="checkbox" id="imp-dups"${st.dups ? ' checked' : ''}><span>Importar también los posibles duplicados (ya hay un registro con la misma fecha, ${ing ? 'cliente' : 'proveedor'}, valor y número)</span></label>` : ''}
+      <div class="tw ct-imp-t"><table class="tabla resp"><thead><tr><th>Fila</th><th>Fecha</th><th>${ing ? 'Cliente' : 'Proveedor'} y concepto</th><th class="r">Total</th><th>${ing ? 'Recibido en' : 'Pagado desde'}</th><th>Revisión</th></tr></thead><tbody>
+      ${F.slice(0, 200).map((r) => `<tr class="${r.err.length ? 'mal' : r.dup ? 'dup' : ''}"><td class="mono c-fila" data-l="Fila">${r.fila}</td><td class="c-fe">${esc(r.doc.fecha ? fC(r.doc.fecha) : '—')}</td><td class="c-cli"><b>${esc(r.doc.tercero || '—')}</b><small>${esc([r.doc.categoria, r.doc.concepto].filter(Boolean).join(' · '))}</small></td>
+        <td class="r mono c-tot">${pesos(r.doc.total)}</td><td class="c-cta">${r.pago ? esc(r.pago.nombre) : `<span class="mut">${ing ? 'por cobrar' : 'por pagar'}</span>`}</td>
+        <td class="c-rev">${r.err.length ? `<span class="rojo">${esc(r.err.join('; '))}</span>` : r.dup ? '<span class="am">posible duplicado</span>' : '<span class="ok">bien</span>'}</td></tr>`).join('')}</tbody></table></div>
+      ${F.length > 200 ? `<p class="mut">Se muestran 200 de ${F.length} filas.</p>` : ''}`;
+    const cb = md.querySelector('#imp-dups'); if (cb) cb.addEventListener('change', () => { st.dups = cb.checked; pintarPrev(); });
+    boton.disabled = !!malas.length || !van.length;
+    boton.textContent = malas.length ? 'Corrija los errores' : `Importar ${van.length}`;
+  };
+  md.addEventListener('change', async (e) => {
+    if (e.target.id !== 'imp-f' || !e.target.files[0]) return;
+    const pr = HR.progreso('Leyendo el archivo…'); pr.set(0.4);
+    try { await asegurarCuentas(); st.filas = await leerArchivo(e.target.files[0], clase); if (!st.filas.length) throw new Error('El archivo no tiene filas con datos.'); pintarPrev(); }
+    catch (err) { md.querySelector('#imp-prev').innerHTML = `<p class="rojo ct-imp-err">${esc(err.message)}</p>`; boton.disabled = true; }
+    finally { pr.fin(); e.target.value = ''; }
+  });
+  md.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-x]'); if (!b) return;
+    if (b.dataset.x === 'cerrar') return cerrarModal();
+    if (b.dataset.x === 'formato') { await asegurarCuentas().catch(() => {}); return descargarFormato(clase); }
+    if (b.dataset.x !== 'importar' || !st.filas) return;
+    const van = st.filas.filter((r) => !r.err.length && (!r.dup || st.dups));
+    b.disabled = true; const pr = HR.progreso(`Importando ${van.length} registros…`); pr.set(0.5);
+    try {
+      const r = await HR.api('contImportar', { clase, filas: van.map((x) => ({ fila: x.fila, doc: x.doc, pago: x.pago ? { cuenta: x.pago.cuenta, fecha: x.pago.fecha } : null })) }, { timeout: 180000 });
+      if (!r.ok) {
+        if (r.errores) { r.errores.forEach((x) => { const f = st.filas.find((y) => y.fila === x.fila); if (f) f.err.push(x.error); }); pintarPrev(); }
+        throw new Error(r.error || 'No se pudo importar.');
+      }
+      r.docs.forEach((d) => reemplazar(K.docs, d)); cerrarModal(); K.tab = ing ? 'ingresos' : 'gastos'; pintar();
+      HR.toast(`Se importaron <b>${r.docs.length}</b> ${ing ? 'ingresos' : 'gastos'} (${esc(r.docs[0].id)} a ${esc(r.docs[r.docs.length - 1].id)})${r.avisados ? ' · se avisó al otro creador' : ''}.`, 'ok', 7000);
+    } catch (err) { HR.toast(esc(err.message), 'err'); b.disabled = false; } finally { pr.fin(); }
+  });
+}
+
 /* ============================================================ exportar a Excel para el contador */
 let xlsxListo = null;
 function cargarXLSX() {
@@ -802,6 +1005,7 @@ document.addEventListener('click', (e) => {
     if (a === 'gasto') return abrirDoc({ clase: 'GASTO', fecha: hoy(), tercero: '', nit: '', categoria: 'Transporte y combustible', concepto: '', cotId: '', numero: '', base: 0, iva: 0, otros: 0, ret: {}, tipoSoporte: 'FACTURA_ELECTRONICA', deducible: true, pagos: [] });
     if (a === 'ingreso') return abrirDoc({ clase: 'INGRESO', fecha: hoy(), tercero: '', nit: '', categoria: 'Inspección CCTV', concepto: '', cotId: '', numero: '', base: 0, iva: 0, otros: 0, ret: {}, tipoSoporte: 'FACTURA_ELECTRONICA', pagos: [] });
     if (a === 'exportar') return exportar();
+    if (a === 'importar') return importar(b.dataset.clase);
     if (a === 'per') { const d = Number(b.dataset.d); if (K.modo === 'mes') K.mes = sumMes(K.mes, d); else K.anio = String(Number(K.anio) + d); pintar(); return; }
     if (a === 'modo') { K.modo = b.dataset.m; pintar(); return; }
     if (a === 'hoy') { K.mes = hoy().slice(0, 7); K.anio = hoy().slice(0, 4); pintar(); return; }

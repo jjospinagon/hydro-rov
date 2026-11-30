@@ -922,3 +922,19 @@ body.light .est.ct-PAGADO{color:#047857}body.light .est.ct-VENCIDO{color:#b91c1c
   .ct-edades{grid-template-columns:repeat(5,minmax(0,1fr))}
   .ct-tabs .tab{height:34px}
 }
+
+/* importación desde Excel */
+.ct-impb{margin-left:auto}
+.ct-paso{display:flex;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}.ct-paso:first-child{padding-top:0}
+.ct-paso>b{flex:none;width:28px;height:28px;border-radius:50%;background:var(--acc-t);color:var(--acc);display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:13px}
+.ct-paso h4{font-size:14px;margin-bottom:3px}.ct-paso p{font-size:12.5px;color:var(--mut);margin-bottom:10px}
+.ct-file{position:relative;overflow:hidden;cursor:pointer}.ct-file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.ct-imp-res{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;margin:16px 0 10px;font-weight:600}
+.am{color:var(--warn)}
+.ct-imp-t{max-height:46vh;overflow:auto}.ct-imp-t td{font-size:12.5px;padding:8px 10px}.ct-imp-t th{padding:8px 10px}
+.ct-imp-t td small{display:block;color:var(--mut2);font-size:11.5px}.ct-imp-t tr.mal,.ct-imp-t tr.mal td{background:rgba(248,113,113,.07)}.ct-imp-t tr.dup,.ct-imp-t tr.dup td{background:rgba(251,191,36,.07)}
+@media (max-width:900px){.ct-imp-t tr.mal td,.ct-imp-t tr.dup td{background:transparent}}
+.ct-imp-err{margin-top:14px}
+@media (max-width:900px){.ct-imp-t .tabla.resp tr{padding:10px 12px;gap:2px 12px}.ct-imp-t td.c-cli{flex:1 1 100%;order:-1}.ct-imp-t td.c-fila{flex:0 0 auto}.ct-imp-t td.c-rev{flex:1 1 100%}.ct-imp-t td.r{text-align:left}}
+@media (max-width:640px){.ct-impb{margin-left:0;width:100%}.ct-imp-t{max-height:none}}
+@media (max-height:560px) and (orientation:landscape){.ct-imp-t{max-height:none}}

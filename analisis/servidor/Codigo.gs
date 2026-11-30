@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.10.0 (2026-11-29)';
+var VERSION = '1.10.1 (2026-11-29)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -130,6 +130,7 @@ function despachar_(q) {
     case 'contEliminar': puede_(ses, 'admin'); return contDocEliminar_(ses, q);
     case 'contMov': puede_(ses, 'admin'); return contMovGuardar_(ses, q);
     case 'contCfg': puede_(ses, 'admin'); return contCfg_(ses, q);
+    case 'contImportar': puede_(ses, 'admin'); return contImportar_(ses, q);
     case 'contSoporte': puede_(ses, 'admin'); return contSoporte_(ses, q);
     case 'contSoporteLeer': puede_(ses, 'admin'); return contSoporteLeer_(q);
     case 'contSoporteQuitar': puede_(ses, 'admin'); return contSoporteQuitar_(ses, q);
@@ -1375,6 +1376,41 @@ function contPagoLimpio_(C, p) {
 }
 function contDatos_() { var C = leerCont_(); return { ok: true, cfg: C.cfg, cuentas: C.cuentas, docs: C.docs, movs: C.movs }; }
 
+/* importación desde Excel (1.10.1): todo o nada. Se validan todas las filas; si alguna falla no se guarda ninguna. */
+function contImportar_(ses, q) {
+  var L = Array.isArray(q.filas) ? q.filas : [];
+  if (!L.length) throw Falla_('El archivo no trae filas para importar.');
+  if (L.length > 500) throw Falla_('Máximo 500 filas por importación.');
+  var clase = q.clase === 'INGRESO' ? 'INGRESO' : 'GASTO', errores = [], aviso = null, total = 0;
+  var r = conCandado_(function () {
+    var C = leerCont_(), limpios = [];
+    L.forEach(function (f, i) {
+      try {
+        var d = contDocLimpio_(Object.assign({}, f.doc || {}, { clase: clase, anulado: false }));
+        contTotales_(Object.assign(d, { pagos: [] }));
+        var p = f.pago ? contPagoLimpio_(C, Object.assign({}, f.pago, { valor: d.neto })) : null;
+        limpios.push({ d: d, p: p, fila: f.fila || i + 2 });
+      } catch (err) { errores.push({ fila: f.fila || i + 2, error: err.message || String(err) }); }
+    });
+    if (errores.length) return { ok: false, codigo: 'FILAS', error: 'Hay ' + errores.length + ' fila(s) con errores. No se importó nada.', errores: errores };
+    limpios.sort(function (a, b) { return a.d.fecha < b.d.fecha ? -1 : a.d.fecha > b.d.fecha ? 1 : a.fila - b.fila; });
+    var nuevos = limpios.map(function (x) {
+      var d = x.d;
+      d.id = clase === 'INGRESO' ? contConsec_(C, 'IN', d.fecha.slice(0, 4), 3) : contConsec_(C, 'GA', d.fecha.slice(0, 4), 4);
+      d.pagos = x.p ? [x.p] : []; d.soporte = null; d.creado = ahora_(); d.creadoPor = ses.email; d.importado = true;
+      contTotales_(d); d.act = ahora_(); d.actPor = ses.email; d.ver = aleatorio_(4);
+      C.docs.push(d); total += d.total;
+      return d;
+    });
+    guardarCont_(C);
+    auditar_(ses.email, 'cont_importacion', clase + ' ' + nuevos.length + ' filas ' + total);
+    aviso = { sec: 'contabilidad', url: '#contabilidad', ref: nuevos[0].id, ti: (clase === 'INGRESO' ? 'Ingresos importados: ' : 'Gastos importados: ') + nuevos.length + ' · $' + miles_(total),
+      cu: 'Desde Excel, ' + nuevos[0].id + ' a ' + nuevos[nuevos.length - 1].id + ' — por ' + nombreCorto_(ses.email) };
+    return { ok: true, docs: nuevos };
+  });
+  if (r.ok && aviso) r.avisados = avisar_(ses.email, aviso);
+  return r;
+}
 function contCuentaGuardar_(ses, q) {
   var v = q.cuenta || {};
   var cu = { nombre: txt_(v.nombre, 80), tipo: CU_TIPOS.indexOf(v.tipo) >= 0 ? v.tipo : 'BANCO', ref: txt_(v.ref, 40), socio: txt_(v.socio, 80),
