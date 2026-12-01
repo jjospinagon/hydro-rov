@@ -871,12 +871,12 @@ function abrirDoc(d0) {
       if (nuevo && st.forma === 'contado') { q.pagoInicial = { fecha: md.querySelector('[data-p="fecha"]').value || d.fecha, cuenta: md.querySelector('[data-p="cuenta"]').value, valor: d.neto }; if (!q.pagoInicial.cuenta) return HR.toast('Elija la cuenta de la empresa desde la que se pagó.', 'err'); }
       if (nuevo && st.forma === 'socio') { const so = md.querySelector('[data-p="socio"]').value; if (!so) return HR.toast('Elija el socio que puso el dinero.', 'err'); q.pagoInicial = { fecha: md.querySelector('[data-p="fecha-s"]').value || d.fecha, cuenta: so, valor: d.neto, aporte: st.aporte }; }
       b.disabled = true;
-      const pr = HR.progreso(st.archivo ? 'Guardando y subiendo el soporte a Drive…' : 'Guardando…'); pr.set(0.3);
+      const pr = HR.progreso('Guardando…'); pr.set(0.3);
       try {
-        const r = await HR.apiOk('contDoc', q); let doc = r.doc;
-        if (st.archivo) { pr.set(0.6); try { const s = await subirSoporte(doc.id, st.archivo); doc = Object.assign({}, doc, { soporte: s.soporte, ver: s.ver, sinSoporte: false }); } catch (err) { HR.toast('Se guardó el registro, pero el soporte no subió: ' + esc(err.message) + '. Ábralo y cárguelo de nuevo.', 'err', 8000); } }
+        const r = await HR.apiOk('contDoc', q); const doc = r.doc;
         reemplazar(K.docs, doc); cerrarModal(); pintar();
-        HR.toast(`<b>${esc(doc.id)}</b> ${nuevo ? 'registrado' : 'guardado'}${r.avisados ? ' · se avisó al otro creador' : ''}.`, 'ok');
+        HR.toast(`<b>${esc(doc.id)}</b> ${nuevo ? 'registrado' : 'guardado'}${r.avisados ? ' · se avisó al otro creador' : ''}${st.archivo ? ' · subiendo el soporte a Drive…' : ''}.`, 'ok');
+        if (st.archivo) soporteDeFondo(doc.id, st.archivo);   // 1.13.7: el soporte sube después de cerrar, sin hacer esperar
       } catch (err) {
         if (/modificó/.test(err.message)) { HR.toast(esc(err.message), 'err'); await cargar(); cerrarModal(); pintar(); } else HR.toast(esc(err.message), 'err');
         b.disabled = false;
@@ -891,6 +891,18 @@ function sopZona(d, archivo, ing) {
   return `<label class="ct-sopin">${ico('cam')}<span><b>Foto o PDF del soporte</b><small>Tome la foto de la factura o el recibo, o elija el PDF</small></span><input type="file" id="sop-file" accept="image/*,application/pdf"></label>
     <label class="chk ct-sin"><input type="checkbox" id="sop-sin"${d.sinSoporte ? ' checked' : ''}><span>Registrar sin soporte</span></label>
     <div id="sop-motf" class="${d.sinSoporte ? '' : 'hide'}"><input class="inp" id="sop-mot" value="${esc(d.motivoSin || '')}" placeholder="Motivo (ej.: compra informal, recibo perdido)" aria-label="Motivo"></div>`;
+}
+/* sube el soporte sin bloquear la pantalla; avisa si se intenta cerrar la página mientras sube */
+let SUBIENDO = 0;
+window.addEventListener('beforeunload', (e) => { if (SUBIENDO) { e.preventDefault(); e.returnValue = ''; } });
+async function soporteDeFondo(id, f) {
+  SUBIENDO++;
+  try {
+    const s = await subirSoporte(id, f), d = K.docs.find((x) => x.id === id);
+    if (d) Object.assign(d, { soporte: s.soporte, ver: s.ver, sinSoporte: false });
+    pintar(); HR.toast(`Soporte de <b>${esc(id)}</b> guardado en Drive.`, 'ok');
+  } catch (err) { HR.toast(`Se guardó <b>${esc(id)}</b>, pero el soporte no subió: ${esc(err.message)}. Ábralo y cárguelo de nuevo.`, 'err', 9000); }
+  finally { SUBIENDO--; }
 }
 async function subirSoporte(id, f) {
   let b64;

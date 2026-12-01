@@ -141,6 +141,8 @@ async function api(action, data = {}, opt = {}) {
   finally { clearTimeout(to); fin(); }
   if (r && r.codigo === 'NO_AUTH' && action !== 'login') { cerrarLocal(); mostrarLogin('Su sesión terminó. Ingrese de nuevo.'); throw new Error(r.error); }
   if (r && r.codigo === 'CAMBIAR') { mostrarCambio(); throw new Error(r.error); }
+  // 1.13.7: los avisos a los demás usuarios se envían en una segunda llamada de fondo, sin hacer esperar a quien guardó
+  if (r && r.avisoPend && action !== 'avisoEnviar') api('avisoEnviar', {}, { fondo: true }).catch(() => {});
   return r || { ok: false, error: 'Respuesta vacía del servidor.' };
 }
 async function apiOk(action, data, opt) { const r = await api(action, data, opt); if (!r.ok) throw new Error(r.error || 'Operación no completada.'); return r; }

@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.13.6 (2026-11-30)';
+var VERSION = '1.13.7 (2026-11-30)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -49,11 +49,14 @@ function doGet() {
 }
 
 function doPost(e) {
+  ARCH_ = {}; AV_PEND_ = []; AUD_N_ = 0;   // estado de una sola ejecución
   var q;
   try { q = JSON.parse(e && e.postData && e.postData.contents || '{}'); }
   catch (err) { return json_({ ok: false, error: 'Solicitud inválida.' }); }
   try {
-    return json_(despachar_(q));
+    var r = despachar_(q);
+    if (AV_PEND_.length && r && typeof r === 'object') r.avisoPend = AV_PEND_.length;   // la app pide enviarlos de fondo
+    return json_(r);
   } catch (err) {
     if (err && err.usuario) return json_({ ok: false, error: err.message, codigo: err.codigo || null });
     console.error(err && err.stack || err);
@@ -121,7 +124,8 @@ function despachar_(q) {
     case 'cotExport': puede_(ses, 'editar'); return cotExport_(ses, q);
     case 'cotConsecutivoAlterno': puede_(ses, 'editar'); return cotConsecutivoAlterno_(ses, q);
     case 'agenda': return { ok: true, eventos: leerAgenda_().eventos };
-    case 'avisos': return avisosDe_(ses.email);
+    case 'avisos': avisosProcesar_(); return avisosDe_(ses.email);
+    case 'avisoEnviar': return { ok: true, enviados: avisosProcesar_() };
     case 'avisosLeidos': return avisosLeidos_(ses.email, q);
     case 'pushClave': return { ok: true, clave: vapid_().pub };
     case 'pushSuscribir': return pushSuscribir_(ses, q);
@@ -538,16 +542,34 @@ function sistema_() {
   props_().setProperty('SIS_ID', s.getId());
   return s;
 }
+var ARCH_ = {};   // 1.13.7: archivos ya abiertos en esta ejecución
 function archivoSistema_(nombre, inicial) {
+  if (ARCH_[nombre]) return ARCH_[nombre];
   var key = 'F_' + nombre, id = props_().getProperty(key);
-  if (id) { try { var f = DriveApp.getFileById(id); if (!f.isTrashed()) return f; } catch (e) { /* se recrea */ } }
+  if (id) { try { var f = DriveApp.getFileById(id); if (!f.isTrashed()) return (ARCH_[nombre] = f); } catch (e) { /* se recrea */ } }
   var s = sistema_(), it = s.getFilesByName(nombre);
   var a = it.hasNext() ? it.next() : s.createFile(nombre, inicial, MimeType.PLAIN_TEXT);
   props_().setProperty(key, a.getId());
-  return a;
+  return (ARCH_[nombre] = a);
 }
-function leerIndice_() { return JSON.parse(archivoSistema_('_indice.json', '{"informes":[]}').getBlob().getDataAsString('UTF-8') || '{"informes":[]}'); }
-function guardarIndice_(ix) { archivoSistema_('_indice.json', '{"informes":[]}').setContent(JSON.stringify(ix)); }
+/* 1.13.7: lectura y escritura de los JSON de _sistema con copia en la caché del script.
+   Drive sigue siendo la fuente durable: se escribe primero en Drive y luego se actualiza la caché. */
+var SIS_TTL = 21600, SIS_MAX = 95000;
+function sisLeer_(nombre, inicial) {
+  var c = CacheService.getScriptCache(), k = 'SIS_' + nombre, t = null;
+  try { t = c.get(k); } catch (e) { t = null; }
+  if (t !== null) return t;
+  t = archivoSistema_(nombre, inicial).getBlob().getDataAsString('UTF-8');
+  try { if (t.length < SIS_MAX) c.put(k, t, SIS_TTL); } catch (e) { /* sin caché */ }
+  return t;
+}
+function sisEscribir_(nombre, inicial, texto) {
+  var c = CacheService.getScriptCache(), k = 'SIS_' + nombre;
+  archivoSistema_(nombre, inicial).setContent(texto);
+  try { if (texto.length < SIS_MAX) c.put(k, texto, SIS_TTL); else c.remove(k); } catch (e) { try { c.remove(k); } catch (e2) { /* nada */ } }
+}
+function leerIndice_() { return JSON.parse(sisLeer_('_indice.json', '{"informes":[]}') || '{"informes":[]}'); }
+function guardarIndice_(ix) { sisEscribir_('_indice.json', '{"informes":[]}', JSON.stringify(ix)); }
 function entrada_(ix, id) {
   for (var i = 0; i < ix.informes.length; i++) if (ix.informes[i].id === id) return ix.informes[i];
   return null;
@@ -1009,8 +1031,8 @@ function subirExport_(ses, q) {
    Al exportar, el informe se «emite»: se congela una copia (instantánea) en _sistema/emisiones y se le asigna un código
    aleatorio XXXX-XXXX-XXXX que va en el QR. La página pública /v/?c=CÓDIGO muestra esa versión congelada y compara la
    huella SHA-256 de un PDF o Word con la del archivo emitido. Mientras el informe no cambie, se reutiliza el mismo código. */
-function leerEmisiones_() { return JSON.parse(archivoSistema_('_emisiones.json', '{}').getBlob().getDataAsString('UTF-8') || '{}'); }
-function guardarEmisiones_(E) { archivoSistema_('_emisiones.json', '{}').setContent(JSON.stringify(E)); }
+function leerEmisiones_() { return JSON.parse(sisLeer_('_emisiones.json', '{}') || '{}'); }
+function guardarEmisiones_(E) { sisEscribir_('_emisiones.json', '{}', JSON.stringify(E)); }
 function carpetaEmisiones_() {
   var id = props_().getProperty('EMI_ID');
   if (id) { try { var f = DriveApp.getFolderById(id); if (!f.isTrashed()) return f; } catch (e) { /* se recrea */ } }
@@ -1100,14 +1122,23 @@ function verificarFotos_(q) {
 /* ============================================================ auditoría (archivo de texto en _sistema) */
 function auditar_(email, accion, detalle) {
   try {
-    var f = archivoSistema_('_auditoria.log', '');
-    var lineas = f.getBlob().getDataAsString('UTF-8').split('\n').filter(String);
-    lineas.push([Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss'), email, accion, String(detalle || '').slice(0, 160)].join('\t'));
-    if (lineas.length > 3000) lineas = lineas.slice(-3000);
-    f.setContent(lineas.join('\n'));
+    var l = [Utilities.formatDate(new Date(), 'America/Bogota', 'yyyy-MM-dd HH:mm:ss'), email, accion, String(detalle || '').slice(0, 160)].join('\t');
+    props_().setProperty('AU_' + String(Date.now()).padStart(14, '0') + '_' + aleatorio_(3), l);
+    if (++AUD_N_ === 1 && Object.keys(props_().getProperties()).filter(function (k) { return k.indexOf('AU_') === 0; }).length > 40) auditVolcar_();
   } catch (e) { console.warn('auditoría: ' + e); }
 }
+var AUD_N_ = 0;
+function auditVolcar_() {
+  var p = props_(), all = p.getProperties(), ks = Object.keys(all).filter(function (k) { return k.indexOf('AU_') === 0; }).sort();
+  if (!ks.length) return;
+  var f = archivoSistema_('_auditoria.log', '');
+  var lineas = f.getBlob().getDataAsString('UTF-8').split('\n').filter(String).concat(ks.map(function (k) { return all[k]; }));
+  if (lineas.length > 3000) lineas = lineas.slice(-3000);
+  f.setContent(lineas.join('\n'));
+  ks.forEach(function (k) { p.deleteProperty(k); });
+}
 function leerAuditoria_() {
+  try { auditVolcar_(); } catch (e) { console.warn('auditoría: ' + e); }
   var t = archivoSistema_('_auditoria.log', '').getBlob().getDataAsString('UTF-8');
   return t.split('\n').filter(String).slice(-200).reverse().map(function (l) {
     var p = l.split('\t'); return { fecha: p[0], usuario: p[1], accion: p[2], detalle: p[3] || '' };
@@ -1119,8 +1150,8 @@ function leerAuditoria_() {
    cotizacion.json, la imagen de localización y los Word/PDF exportados. El índice resumido va en _sistema/_cotizaciones.json.
    Consecutivo propio por año (propiedad CONSEC_COT_AAAA), independiente del de los informes. */
 var COT_ESTADOS = ['BORRADOR', 'ENVIADA', 'APROBADA', 'NO_APROBADA'];
-function leerCotIx_() { return JSON.parse(archivoSistema_('_cotizaciones.json', '{"cotizaciones":[]}').getBlob().getDataAsString('UTF-8') || '{"cotizaciones":[]}'); }
-function guardarCotIx_(ix) { archivoSistema_('_cotizaciones.json', '{"cotizaciones":[]}').setContent(JSON.stringify(ix)); }
+function leerCotIx_() { return JSON.parse(sisLeer_('_cotizaciones.json', '{"cotizaciones":[]}') || '{"cotizaciones":[]}'); }
+function guardarCotIx_(ix) { sisEscribir_('_cotizaciones.json', '{"cotizaciones":[]}', JSON.stringify(ix)); }
 function cotEntrada_(ix, id) {
   for (var i = 0; i < ix.cotizaciones.length; i++) if (ix.cotizaciones[i].id === id) return ix.cotizaciones[i];
   return null;
@@ -1290,8 +1321,8 @@ function cotExport_(ses, q) {
 /* ============================================================ agenda: visitas previas y trabajos (1.9.0)
    Un solo archivo _sistema/_agenda.json. Cada evento puede ir ligado a una cotización (cotId). */
 var EV_TIPOS = ['VISITA', 'TRABAJO', 'OTRO'], EV_ESTADOS = ['PROGRAMADO', 'CONFIRMADO', 'REALIZADO', 'CANCELADO'];
-function leerAgenda_() { return JSON.parse(archivoSistema_('_agenda.json', '{"eventos":[]}').getBlob().getDataAsString('UTF-8') || '{"eventos":[]}'); }
-function guardarAgenda_(A) { archivoSistema_('_agenda.json', '{"eventos":[]}').setContent(JSON.stringify(A)); }
+function leerAgenda_() { return JSON.parse(sisLeer_('_agenda.json', '{"eventos":[]}') || '{"eventos":[]}'); }
+function guardarAgenda_(A) { sisEscribir_('_agenda.json', '{"eventos":[]}', JSON.stringify(A)); }
 function coordOk_(x, max) { var n = Number(x); return x !== null && x !== '' && x !== undefined && isFinite(n) && Math.abs(n) <= max ? Math.round(n * 1e6) / 1e6 : null; }
 function urlsLlegar_(ev) {
   var tiene = ev.lat != null && ev.lng != null;
@@ -1519,13 +1550,13 @@ var MV_TIPOS = ['APORTE', 'PRESTAMO', 'ABONO_PRESTAMO', 'TRANSFERENCIA', 'REEMBO
 var SOP_TIPOS = ['FACTURA_ELECTRONICA', 'DOCUMENTO_SOPORTE', 'CUENTA_COBRO', 'RECIBO', 'TIQUETE', 'OTRO'];
 var MV_SIGNO = { APORTE: 1, PRESTAMO: 1, INGRESO_OTRO: 1, ABONO_PRESTAMO: -1, RETIRO: -1, EGRESO_OTRO: -1, TRANSFERENCIA: -1, REEMBOLSO: -1 };
 function leerCont_() {
-  var C = JSON.parse(archivoSistema_('_contabilidad.json', CONT_INI).getBlob().getDataAsString('UTF-8') || CONT_INI);
+  var C = JSON.parse(sisLeer_('_contabilidad.json', CONT_INI) || CONT_INI);
   ['cuentas', 'docs', 'movs'].forEach(function (k) { if (!Array.isArray(C[k])) C[k] = []; });
   if (!C.cfg || typeof C.cfg !== 'object') C.cfg = {};
   if (!C.consec || typeof C.consec !== 'object') C.consec = {};
   return C;
 }
-function guardarCont_(C) { archivoSistema_('_contabilidad.json', CONT_INI).setContent(JSON.stringify(C)); }
+function guardarCont_(C) { sisEscribir_('_contabilidad.json', CONT_INI, JSON.stringify(C)); }
 /* valores en pesos: números finitos, hasta 2 decimales */
 function plata_(v, min) {
   var n = Number(String(v == null ? '' : v).replace(/\s/g, ''));
@@ -1913,29 +1944,50 @@ function crearCarpetasHydroRov(idCarpeta) {
    Avisos por usuario en _sistema/_avisos.json (campana de la app y contador del ícono). Cada aviso nuevo dispara un
    Web Push sin contenido a los equipos suscritos del destinatario; el service worker pide el texto con pushNovedades.
    Firma VAPID (ES256, curva P-256) implementada aquí con BigInt: Apps Script no trae ECDSA. */
-function leerAvisos_() { return JSON.parse(archivoSistema_('_avisos.json', '{"u":{}}').getBlob().getDataAsString('UTF-8') || '{"u":{}}'); }
-function guardarAvisos_(V) { archivoSistema_('_avisos.json', '{"u":{}}').setContent(JSON.stringify(V)); }
+function leerAvisos_() { return JSON.parse(sisLeer_('_avisos.json', '{"u":{}}') || '{"u":{}}'); }
+function guardarAvisos_(V) { sisEscribir_('_avisos.json', '{"u":{}}', JSON.stringify(V)); }
 /* destinatarios: los creadores activos, menos quien hizo el cambio */
 function destinatarios_(actor) {
   var U = usuarios_();
   return Object.keys(U).filter(function (m) { return m !== actor && U[m].activo !== false && U[m].rol === 'CREADOR'; });
 }
+/* 1.13.7: el aviso queda pendiente (una propiedad) y la app lo manda a procesar en una segunda llamada de fondo
+   (acción avisoEnviar), así guardar no espera la escritura de avisos ni las notificaciones push.
+   Si esa llamada no llega, la siguiente consulta de avisos de cualquier usuario lo procesa. */
+var AV_PEND_ = [];
 function avisar_(actor, a) {
   var dest = destinatarios_(actor);
   if (!dest.length) return 0;
   try {
-    conCandado_(function () {
-      var V = leerAvisos_();
-      dest.forEach(function (m) {
-        var L = V.u[m] || [];
-        L.push({ id: 'A' + aleatorio_(5), t: ahora_(), ti: txt_(a.ti, 140), cu: txt_(a.cu, 300), url: txt_(a.url, 120), sec: txt_(a.sec, 20), ref: txt_(a.ref, 40), leido: false });
-        V.u[m] = L.slice(-60);
-      });
-      guardarAvisos_(V);
-    });
-    enviarPush_(dest);
+    var k = 'AVP_' + String(Date.now()).padStart(14, '0') + '_' + aleatorio_(4);
+    props_().setProperty(k, JSON.stringify({ d: dest, a: { t: ahora_(), ti: txt_(a.ti, 140), cu: txt_(a.cu, 300), url: txt_(a.url, 120), sec: txt_(a.sec, 20), ref: txt_(a.ref, 40) } }));
+    AV_PEND_.push(k);
   } catch (err) { console.warn('avisos: ' + err); }
   return dest.length;
+}
+function avisosProcesar_() {
+  var p = props_(), all = p.getProperties(), ks = Object.keys(all).filter(function (k) { return k.indexOf('AVP_') === 0; }).sort();
+  if (!ks.length) return 0;
+  var push = [];
+  try {
+    conCandado_(function () {
+      var all2 = p.getProperties(), V = leerAvisos_(), hechos = [];
+      ks.forEach(function (k) {
+        if (!all2[k]) return;
+        var o; try { o = JSON.parse(all2[k]); } catch (e) { hechos.push(k); return; }
+        o.d.forEach(function (m) {
+          var L = V.u[m] || [];
+          L.push({ id: 'A' + aleatorio_(5), t: o.a.t, ti: o.a.ti, cu: o.a.cu, url: o.a.url, sec: o.a.sec, ref: o.a.ref, leido: false });
+          V.u[m] = L.slice(-60);
+          if (push.indexOf(m) < 0) push.push(m);
+        });
+        hechos.push(k);
+      });
+      if (hechos.length) { guardarAvisos_(V); hechos.forEach(function (k) { p.deleteProperty(k); }); }
+    });
+    if (push.length) enviarPush_(push);
+  } catch (err) { console.warn('avisos: ' + err); }
+  return push.length;
 }
 function avisosDe_(email) {
   var L = (leerAvisos_().u[email] || []).slice().reverse();
@@ -1953,8 +2005,8 @@ function avisosLeidos_(email, q) {
 
 /* ---------- suscripciones */
 var PUSH_HOSTS = /^https:\/\/(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.push\.apple\.com|[a-z0-9.-]+\.notify\.windows\.com|[a-z0-9.-]+\.push\.services\.mozilla\.com)\//;
-function leerPush_() { return JSON.parse(archivoSistema_('_push.json', '{"subs":[]}').getBlob().getDataAsString('UTF-8') || '{"subs":[]}'); }
-function guardarPush_(S) { archivoSistema_('_push.json', '{"subs":[]}').setContent(JSON.stringify(S)); }
+function leerPush_() { return JSON.parse(sisLeer_('_push.json', '{"subs":[]}') || '{"subs":[]}'); }
+function guardarPush_(S) { sisEscribir_('_push.json', '{"subs":[]}', JSON.stringify(S)); }
 function pushSuscribir_(ses, q) {
   var s = q.sub || {}, ep = String(s.endpoint || '');
   if (!PUSH_HOSTS.test(ep) || ep.length > 900) throw Falla_('Este navegador usa un servicio de notificaciones no reconocido.');
@@ -1990,6 +2042,7 @@ function pushNovedades_(q) {
   var sid = String(q.sid || ''), clave = String(q.clave || ''), sub = null;
   leerPush_().subs.forEach(function (o) { if (o.id === sid) sub = o; });
   if (!sub || !igual_(sub.clave, sha256_(clave))) return { ok: false, error: 'Suscripción no válida.' };
+  avisosProcesar_();
   var r = avisosDe_(sub.email);
   return { ok: true, avisos: r.avisos.filter(function (x) { return !x.leido; }).slice(0, 3), noLeidos: r.noLeidos };
 }
