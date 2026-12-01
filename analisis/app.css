@@ -1117,3 +1117,7 @@ body.light .est.ct-SOCIO{color:#a9440f}
 .ct-deb{flex-wrap:wrap;margin-top:2px}
 .ct-debc small{display:block;font-size:12px;margin-top:6px;line-height:1.4}
 @media (max-width:640px){.ct-pg .btn.xs .tx{display:none}.chips.seg.ct-deb{display:grid;grid-template-columns:1fr 1fr;border-radius:14px;width:100%}.chips.seg.ct-deb .chip{border-radius:10px}}
+/* ---------- 1.13.8: pagar todo o abonar una parte */
+.ct-abc{margin:2px 0 10px}.ct-ab{flex-wrap:wrap}
+.ct-abc small{display:block;margin-top:6px;font-size:12.5px;line-height:1.4}.ct-abc small b{color:var(--txt)}.ct-abc small b.neg{color:var(--err,#e5484d)}
+@media (max-width:640px){.chips.seg.ct-ab{display:grid;grid-template-columns:1fr;border-radius:14px;width:100%}.chips.seg.ct-ab .chip{border-radius:10px}}

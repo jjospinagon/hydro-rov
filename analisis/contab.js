@@ -85,14 +85,21 @@ const saldo = (d) => (d.anulado ? 0 : r2(d.neto - d.pagado));
    gasto sabe cuánto se le debe todavía al socio. */
 let deudaCache = null;
 function deudasSocio() {
-  const firma = K.docs.map((d) => d.id + (d.ver || '') + (d.anulado ? 'a' : '') + (d.pagos || []).map((p) => p.cuenta + p.valor + (p.aporte ? 'x' : '')).join()).join('|') + '#' + K.movs.map((m) => m.id + m.valor + m.cuenta + m.destino).join() + '#' + K.cuentas.map((c) => c.id + c.tipo).join();
+  const firma = K.docs.map((d) => d.id + (d.ver || '') + (d.anulado ? 'a' : '') + (d.pagos || []).map((p) => p.cuenta + p.valor + (p.aporte ? 'x' : '')).join()).join('|') + '#' + K.movs.map((m) => m.id + m.valor + m.cuenta + m.destino + (m.docRef || '')).join() + '#' + K.cuentas.map((c) => c.id + c.tipo).join();
   if (deudaCache && deudaCache.firma === firma) return deudaCache;
   const porDoc = new Map(), porSocio = new Map(), F = flujos();
   K.cuentas.filter((c) => c.tipo === 'SOCIO').forEach((c) => {
-    let devuelto = F.filter((f) => f.cuenta === c.id && f.valor > 0 && !f.implicito).reduce((a, f) => a + f.valor, 0) + Math.max(0, c.saldoIni || 0);
+    const entra = F.filter((f) => f.cuenta === c.id && f.valor > 0 && !f.implicito);
     const pagos = F.filter((f) => f.cuenta === c.id && f.valor < 0 && f.doc && f.doc.clase === 'GASTO' && !f.doc.anulado && !(f.pago && f.pago.aporte));
+    const resta = new Map(); pagos.forEach((f) => resta.set(f, -f.valor));
+    let devuelto = Math.max(0, c.saldoIni || 0);
+    entra.forEach((f) => {   // 1.13.8: abono dirigido a un gasto (docRef) se aplica primero a ese gasto
+      let v = f.valor; const ref = f.mov && f.mov.docRef;
+      if (ref) pagos.filter((p) => p.doc.id === ref).forEach((p) => { const cub = Math.min(resta.get(p), v); resta.set(p, resta.get(p) - cub); v -= cub; });
+      devuelto += v;
+    });
     let tot = 0;
-    pagos.forEach((f) => { const v = -f.valor, cub = Math.min(v, devuelto); devuelto -= cub; const debe = r2(v - cub); if (debe > 0.5) { porDoc.set(f.doc.id, r2((porDoc.get(f.doc.id) || 0) + debe)); tot += debe; } });
+    pagos.forEach((f) => { const v = resta.get(f), cub = Math.min(v, devuelto); devuelto -= cub; const debe = r2(v - cub); if (debe > 0.5) { porDoc.set(f.doc.id, r2((porDoc.get(f.doc.id) || 0) + debe)); tot += debe; } });
     porSocio.set(c.id, r2(tot));
   });
   deudaCache = { firma, porDoc, porSocio };
@@ -559,7 +566,7 @@ function tablaDocs(F, ing) {
       <td class="c-val r" data-l="Total"><b>${pesos(d.total)}</b>${d.retTotal ? `<small>neto ${pesos(d.neto)}</small>` : ''}</td>
       <td class="c-sal r" data-l="Saldo"><b class="${porPagarDoc(d) > 0.5 ? '' : 'mut'}">${pesos(ing ? saldo(d) : porPagarDoc(d))}</b>${d.vence && saldo(d) > 0.5 ? `<small>vence ${esc(fC(d.vence))}</small>` : !ing && debeSocio(d) > 0.5 ? `<small>a ${esc(nomSocio(socioDe(d)))}</small>` : ''}</td>
       <td class="c-est"><span class="est ct-${e}">${EST[e]}</span>${!ing && !d.anulado ? (d.soporte ? `<span class="ct-sop ok" title="Con soporte">${ico('clip', 'i mini')}</span>` : `<span class="ct-sop no" title="${d.sinSoporte ? 'Registrado sin soporte' : 'Falta el soporte'}">${ico('clip', 'i mini')}</span>`) : ''}</td>
-      <td class="c-acc">${saldo(d) > 0.5 ? `<button type="button" class="btn xs" data-ct="pagar" data-id="${esc(d.id)}">${ing ? 'Recibir pago' : 'Pagar'}</button>` : !ing && debeSocio(d) > 0.5 && hayCuentaEmpresa() ? `<button type="button" class="btn xs" data-ct="reembolso" data-cu="${esc((socioDe(d) || {}).id || '')}" data-v="${debeSocio(d)}" data-doc-ref="${esc(d.id)}">Devolver al socio</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
+      <td class="c-acc">${saldo(d) > 0.5 ? `<button type="button" class="btn xs" data-ct="pagar" data-id="${esc(d.id)}">${ing ? 'Recibir pago' : 'Pagar o abonar'}</button>` : !ing && debeSocio(d) > 0.5 ? `<button type="button" class="btn xs" data-ct="abonar-socio" data-id="${esc(d.id)}">Abonar al socio</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 
 /* ---------- cuentas y movimientos */
@@ -797,9 +804,9 @@ function abrirDoc(d0) {
         <div class="frm" id="ct-fv"><label class="campo w2"><span>Vence</span><input type="date" data-k="vence" value="${esc(d.vence || masDias(d.fecha, 30))}"></label></div></div>`
       : `<div class="frm"><label class="campo w2"><span>Vence</span><input type="date" data-k="vence" value="${esc(d.vence || '')}"></label></div>
         <div class="ct-pagos"><h4>${ing ? 'Pagos recibidos' : 'Pagos hechos'} <small>${pesos(d.pagado)} de ${pesos(d.neto)}</small></h4>
-        ${!ing && debeSocio(d) > 0.5 ? `<div class="ct-debe"><span><b>Préstamo de ${esc(nomSocio(socioDe(d)))}: se le debe ${pesos(debeSocio(d))}</b><small>Lo pagó con su dinero para la empresa; se le devuelve con las utilidades.</small></span>${hayCuentaEmpresa() ? `<button type="button" class="btn xs" data-x="reembolsar">Devolver al socio</button>` : ''}</div>` : ''}
+        ${!ing && debeSocio(d) > 0.5 ? `<div class="ct-debe"><span><b>Préstamo de ${esc(nomSocio(socioDe(d)))}: se le debe ${pesos(debeSocio(d))}</b><small>Lo pagó con su dinero para la empresa; se le devuelve con las utilidades, en uno o varios abonos.</small></span><button type="button" class="btn xs" data-x="reembolsar">Abonar al socio</button></div>` : ''}
         ${(d.pagos || []).map((p) => `<div class="ct-pg"><span><b>${pesos(p.valor)}</b><small>${esc(fC(p.fecha))} · ${esc(pagoTxt(p))}${p.ref ? ' · ' + esc(p.ref) : ''}</small></span><button type="button" class="btn xs" data-x="pago-editar" data-p="${esc(p.id)}">${ico('lapiz')}<span class="tx">Editar</span></button><button type="button" class="btn xs fant peligro" data-x="pago-quitar" data-p="${esc(p.id)}" aria-label="Quitar pago">${ico('x')}</button></div>`).join('') || '<p class="mut">Sin pagos todavía.</p>'}
-        ${saldo(d) > 0.5 && !d.anulado ? `<button type="button" class="btn sm" data-x="pagar">${ico('mas')}${ing ? 'Registrar pago recibido' : 'Registrar pago'}</button>` : ''}</div>`}
+        ${saldo(d) > 0.5 && !d.anulado ? `<button type="button" class="btn sm" data-x="pagar">${ico('mas')}${ing ? 'Registrar pago recibido' : 'Registrar pago o abono'}</button>` : ''}</div>`}
       <label class="campo"><span>Notas</span><textarea data-k="nota" rows="2">${esc(d.nota || '')}</textarea></label>
       ${!nuevo ? `<label class="chk"><input type="checkbox" data-k="anulado"${d.anulado ? ' checked' : ''}><span>Anulado (no cuenta en informes; se conserva el registro)</span></label>` : ''}
       ${!nuevo ? `<p class="mut ct-aud">Creado por ${esc(d.creadoPor || '')} · ${esc(HR.fFecha(d.creado))}${d.actPor ? ' · última edición ' + esc(d.actPor) : ''}</p>` : ''}
@@ -851,7 +858,7 @@ function abrirDoc(d0) {
     if (x === 'sop-otro') { md.querySelector('#sop-file').click(); return; }
     if (x === 'sop-quitar') { if (!(await confirmar('Quitar el soporte', 'El archivo se envía a la papelera de Drive.', 'Quitar', true))) { abrirDoc(d0); return; } try { const r = await HR.apiOk('contSoporteQuitar', { id: d.id }); const o = K.docs.find((y) => y.id === d.id); o.soporte = null; o.ver = r.ver; abrirDoc(o); pintar(); } catch (err) { HR.toast(esc(err.message), 'err'); } return; }
     if (x === 'pagar') { cerrarModal(); return pagar(d.id); }
-    if (x === 'reembolsar') { cerrarModal(); const so = socioDe(d); return abrirMov({ tipo: 'REEMBOLSO', fecha: hoy(), cuenta: cuentaEmpresa(), destino: so ? so.id : '', valor: debeSocio(d), concepto: 'Devolución del préstamo · ' + d.id + ' ' + d.tercero }); }
+    if (x === 'reembolsar') { cerrarModal(); return abonarSocio(d.id); }
     if (x === 'pago-quitar') { try { const r = await HR.apiOk('contPagoQuitar', { id: d.id, pagoId: b.dataset.p }); reemplazar(K.docs, r.doc); abrirDoc(r.doc); pintar(); } catch (err) { HR.toast(esc(err.message), 'err'); } return; }
     if (x === 'eliminar') return eliminar(d);
     if (x === 'guardar') {
@@ -922,19 +929,67 @@ async function verSoporte(id) {
     md.addEventListener('click', (e) => { const b = e.target.closest('[data-x]'); if (!b) return; const d = K.docs.find((x) => x.id === id) || K.movs.find((x) => x.id === id); if (d && d.clase) abrirDoc(d); else if (d) abrirMov(d); else cerrarModal(); });
   } catch (err) { HR.toast(esc(err.message), 'err'); } finally { pr.fin(); }
 }
+/* ---------- pagar todo o abonar una parte (1.13.8) */
+const abonoChips = (s, ing) => `<div class="campo w4 ct-abc"><div class="chips seg ct-ab"><button type="button" class="chip on" data-ab="todo">${ing ? 'Recibir' : 'Pagar'} todo · ${pesos(s)}</button><button type="button" class="chip" data-ab="parte">Abonar una parte</button></div><small class="mut" id="ab-h"></small></div>`;
+function abonoEnlazar(md, s, ing) {
+  const inp = md.querySelector('[data-v]'), h = md.querySelector('#ab-h');
+  const ver = () => { const v = num(inp.value), q = r2(s - v);
+    h.innerHTML = !(v > 0) ? 'Escriba cuánto se ' + (ing ? 'recibió.' : 'abona.') : v > s + 1 ? `<b class="neg">Supera lo que falta (${pesos(s)}).</b>` : q > 0.5 ? `Abono de ${pesos(v)}: quedan <b>${pesos(q)}</b> ${ing ? 'por cobrar' : 'por pagar'}.` : 'Queda ' + (ing ? 'cobrado' : 'pagado') + ' completo.';
+    md.querySelectorAll('[data-ab]').forEach((x) => x.classList.toggle('on', (x.dataset.ab === 'todo') === (Math.abs(v - s) <= 0.5))); };
+  md.addEventListener('click', (e) => { const b = e.target.closest('[data-ab]'); if (!b) return; if (b.dataset.ab === 'todo') inp.value = milesC(s); else { inp.value = ''; inp.focus(); } ver(); });
+  inp.addEventListener('input', ver); inp.addEventListener('change', () => { const v = num(inp.value); inp.value = v ? milesC(v) : ''; ver(); }); ver();
+}
+/* abonar (o devolver todo) a un socio lo que puso para un gasto; el abono se aplica a ese gasto */
+function abonarSocio(id) {
+  const d = K.docs.find((x) => x.id === id); if (!d) return;
+  const so = socioDe(d), s = debeSocio(d), emp = K.cuentas.filter(deEmpresa);
+  const md = abrirModal(`<div class="mh"><h3>Abonar al socio · ${esc(d.id)}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
+    <div class="mb"><p class="ct-pagt"><b>Préstamo de ${esc(nomSocio(so))}</b><span>${esc(d.tercero)} · ${esc(d.concepto || d.categoria)} · se le debe ${pesos(s)}</span></p>
+      ${emp.length ? `${abonoChips(s, false)}
+      <div class="frm"><label class="campo w2"><span>Valor</span><input data-v inputmode="decimal" value="${milesC(s)}"></label><label class="campo w2"><span>Fecha</span><input type="date" data-f value="${hoy()}"></label>
+        <label class="campo w4"><span>Sale de (caja o cuenta de la empresa)</span><select data-c>${optCuentas(cuentaEmpresa(), deEmpresa)}</select></label></div>
+      <p class="mut" style="margin-top:4px">Queda como devolución a ${esc(nomSocio(so))} (Cuentas y movimientos) y se descuenta de lo que se le debe por este gasto.</p>`
+      : `<div class="ct-aviso">${ico('conta')}<div><b>Primero cree la caja menor o la cuenta de la empresa</b><span>El abono al socio sale del dinero de la empresa. Cree la caja menor (o la cuenta bancaria), registre allí la plata que entre, y vuelva a «Abonar al socio».</span></div>
+        <span class="ct-aviso-b"><button class="btn sm" data-x="caja">${ico('mas')}Crear caja menor</button><button class="btn sm" data-x="banco">${ico('mas')}Crear cuenta bancaria</button></span></div>`}</div>
+    <div class="mf"><button class="btn" data-x="cerrar">${emp.length ? 'Cancelar' : 'Cerrar'}</button>${emp.length ? '<button class="btn pri" data-x="ok">Registrar abono</button>' : ''}</div>`);
+  if (emp.length) abonoEnlazar(md, s, false);
+  md.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-x]'); if (!b) return;
+    const x = b.dataset.x;
+    if (x === 'cerrar') return cerrarModal();
+    if (x === 'caja' || x === 'banco') return abrirCuenta(x === 'caja' ? { tipo: 'CAJA', nombre: 'Caja menor' } : { tipo: 'BANCO', nombre: 'Banco de la empresa' });
+    if (x !== 'ok') return;
+    const v = num(md.querySelector('[data-v]').value);
+    if (!(v > 0)) return HR.toast('Escriba el valor del abono.', 'err');
+    if (v > s + 1) return HR.toast(`El abono supera lo que se le debe por este gasto (${pesos(s)}).`, 'err');
+    b.disabled = true;
+    try {
+      const r = await HR.apiOk('contMov', { mov: { tipo: 'REEMBOLSO', fecha: md.querySelector('[data-f]').value || hoy(), cuenta: md.querySelector('[data-c]').value, destino: so.id, valor: v,
+        concepto: (v >= s - 0.5 ? 'Devolución del préstamo · ' : 'Abono al préstamo · ') + d.id + ' ' + d.tercero, docRef: d.id } });
+      K.movs.push(r.mov); cerrarModal(); pintar();
+      const q = debeSocio(d);
+      HR.toast(q > 0.5 ? `Abono de ${pesos(v)} a ${esc(nomSocio(so))}. Por <b>${esc(d.id)}</b> se le deben ${pesos(q)}.` : `Se le devolvió todo a ${esc(nomSocio(so))} por <b>${esc(d.id)}</b>.`, 'ok');
+    } catch (err) { HR.toast(esc(err.message), 'err'); b.disabled = false; }
+  });
+}
 function pagar(id) {
   const d = K.docs.find((x) => x.id === id); if (!d) return;
   const ing = d.clase === 'INGRESO', s = saldo(d);
-  const md = abrirModal(`<div class="mh"><h3>${ing ? 'Pago recibido' : 'Registrar pago'} · ${esc(d.id)}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
-    <div class="mb"><p class="ct-pagt"><b>${esc(d.tercero)}</b><span>${esc(d.concepto || d.categoria)} · saldo ${pesos(s)}</span></p>
-      <div class="frm"><label class="campo w2"><span>Valor</span><input data-v inputmode="decimal" value="${miles(s)}"></label><label class="campo w2"><span>Fecha</span><input type="date" data-f value="${hoy()}"></label>
+  const md = abrirModal(`<div class="mh"><h3>${ing ? 'Pago recibido' : 'Pagar o abonar'} · ${esc(d.id)}</h3><button class="btn xs fant" data-x="cerrar" aria-label="Cerrar">${ico('x')}</button></div>
+    <div class="mb"><p class="ct-pagt"><b>${esc(d.tercero)}</b><span>${esc(d.concepto || d.categoria)} · ${ing ? 'por cobrar' : 'por pagar'} ${pesos(s)}</span></p>
+      ${abonoChips(s, ing)}
+      <div class="frm"><label class="campo w2"><span>Valor</span><input data-v inputmode="decimal" value="${milesC(s)}"></label><label class="campo w2"><span>Fecha</span><input type="date" data-f value="${hoy()}"></label>
       <label class="campo w2"><span>${ing ? 'Cuenta donde entró' : 'Pagado desde'}</span><select data-c>${ing ? optCuentas(cuentaDefecto(false)) : optCuentasG(cuentaDefecto(false))}</select></label><label class="campo w2"><span>Referencia (opcional)</span><input data-r placeholder="Ej.: transferencia, comprobante"></label>
       ${ing ? '' : debCampo(false)}</div></div>
     <div class="mf"><button class="btn" data-x="cerrar">Cancelar</button><button class="btn pri" data-x="ok">Registrar</button></div>`);
   if (!ing) debEnlazar(md, '[data-c]');
+  abonoEnlazar(md, s, ing);
   md.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-x]'); if (!b) return;
     if (b.dataset.x === 'cerrar') return cerrarModal();
+    const v = num(md.querySelector('[data-v]').value);
+    if (!(v > 0)) return HR.toast('Escriba el valor.', 'err');
+    if (v > s + 1) return HR.toast(`El valor supera lo que falta (${pesos(s)}).`, 'err');
     b.disabled = true;
     try {
       const r = await HR.apiOk('contPago', { id, pago: { valor: num(md.querySelector('[data-v]').value), fecha: md.querySelector('[data-f]').value, cuenta: md.querySelector('[data-c]').value, ref: md.querySelector('[data-r]').value, aporte: debLeer(md) } });
@@ -1439,6 +1494,7 @@ document.addEventListener('click', (e) => {
     if (a === 'modo') { K.modo = b.dataset.m; pintar(); return; }
     if (a === 'hoy') { K.mes = hoy().slice(0, 7); K.anio = hoy().slice(0, 4); pintar(); return; }
     if (a === 'pagar') return pagar(b.dataset.id);
+    if (a === 'abonar-socio') return abonarSocio(b.dataset.id);
     if (a === 'cuenta') return abrirCuenta(b.dataset.id ? cuenta(b.dataset.id) : (b.dataset.tipo ? { tipo: b.dataset.tipo, nombre: b.dataset.tipo === 'BANCO' ? 'Banco de la empresa' : b.dataset.tipo === 'CAJA' ? 'Caja menor' : '' } : null));
     if (a === 'cuentas-base') return cuentasBase();
     if (a === 'mov') return abrirMov({ tipo: 'APORTE', fecha: hoy(), cuenta: cuentaDefecto(false), destino: '', valor: 0 });

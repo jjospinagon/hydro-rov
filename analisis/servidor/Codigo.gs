@@ -17,7 +17,7 @@
  * Instalación: ver LEEME-DESPLIEGUE.md. Ejecutar una vez la función instalar() desde el editor para autorizar.
  */
 
-var VERSION = '1.13.7 (2026-11-30)';
+var VERSION = '1.13.8 (2026-11-30)';
 
 var CFG = {
   RAIZ_NOMBRE: 'HYDRO-ROV · Informes de inspección',
@@ -1794,12 +1794,14 @@ function contDocEliminar_(ses, q) {
 function contMovGuardar_(ses, q) {
   var v = q.mov || {};
   var m = { tipo: MV_TIPOS.indexOf(v.tipo) >= 0 ? v.tipo : '', fecha: fechaOk_(v.fecha), cuenta: String(v.cuenta || ''), destino: String(v.destino || ''),
-    valor: plata_(v.valor, 0), tercero: txt_(v.tercero, 160), concepto: txt_(v.concepto, 300), nota: txt_(v.nota, 1000), cotId: /^COT-\d{4}-\d{3,4}$/.test(String(v.cotId || '')) ? v.cotId : '' };
+    valor: plata_(v.valor, 0), tercero: txt_(v.tercero, 160), concepto: txt_(v.concepto, 300), nota: txt_(v.nota, 1000), cotId: /^COT-\d{4}-\d{3,4}$/.test(String(v.cotId || '')) ? v.cotId : '',
+    docRef: /^GA-\d{4}-\d{4}$/.test(String(v.docRef || '')) ? String(v.docRef) : '' };   // 1.13.8: abono a un préstamo de socio de un gasto puntual
   if (!m.tipo) throw Falla_('Elija el tipo de movimiento.');
   if (!m.fecha) throw Falla_('Indique la fecha.');
   if (!(m.valor > 0)) throw Falla_('El valor debe ser mayor que cero.');
   var doble = m.tipo === 'TRANSFERENCIA' || m.tipo === 'REEMBOLSO';
   if (!doble) m.destino = '';
+  if (m.tipo !== 'REEMBOLSO') m.docRef = '';
   return conCandado_(function () {
     var C = leerCont_();
     if (!contCuenta_(C, m.cuenta)) throw Falla_('Elija la cuenta.');
