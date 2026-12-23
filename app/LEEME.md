@@ -31,7 +31,9 @@ tomadas mientras grababa quedan marcadas en su segundo. Si el tramo se creó en 
   Todas las versiones deben firmarse con esa misma clave para instalarse encima de la anterior.
 - En un equipo: `npm ci && npm run sync && cd android && ./gradlew assembleRelease` (Node 24, JDK 21, SDK de Android).
 
-La descarga para el socio queda en `https://github.com/jjospinagon/hydro-rov/releases/latest/download/HYDRO-ROV.apk`.
+La app compilada se publica junto al programa: `analisis/app/HYDRO-ROV.apk` → `https://hydro-rov.com/analisis/app/HYDRO-ROV.apk`
+(es el enlace del botón «Descargar la app» del módulo). Se compila solo para ARM de 64 bits para no pasar de 100 MB por archivo.
+Para publicar una versión nueva: subir `APP_VERSION_CODE`, compilar firmado con la misma clave y reemplazar ese archivo.
 
 ## Estado anterior y reversión
 

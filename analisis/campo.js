@@ -23,7 +23,7 @@ const NATIVO = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const R = NATIVO ? (CAP.registerPlugin ? CAP.registerPlugin('Robot') : CAP.Plugins.Robot) : null;
 HR.nativo = NATIVO;
 
-const APK = 'https://github.com/jjospinagon/hydro-rov/releases/latest/download/HYDRO-ROV.apk';
+const APK = 'https://hydro-rov.com/analisis/app/HYDRO-ROV.apk';
 const RED = { ip: '192.168.1.50', puerto: 2000, ipCarrete: '192.168.1.2', puertoCarrete: 8080,
   camaras: [{ n: 'Cámara 1', ip: '192.168.1.100' }, { n: 'Cámara 2', ip: '192.168.1.10' }] };
 const RAPIDOS = ['GL', 'GC', 'FL', 'DJ', 'SJ', 'DF', 'RA', 'IN', 'SE', 'OB', 'CX', 'NT'];
@@ -111,7 +111,7 @@ function vistaNavegador(v) {
           <li>Abra <b>HYDRO-ROV</b> e ingrese con su usuario y contraseña de siempre (la primera vez necesita internet).</li>
           <li>En el menú, entre a <b>Inspección en campo</b> y toque <b>Actualizar lista</b> para llevar los informes al equipo.</li>
         </ol>
-        <a class="btn pri blq" href="${APK}" rel="noopener">${ico('descarga')}Descargar la app (Android)</a>
+        <a class="btn pri blq" href="${APK}" rel="noopener" download>${ico('descarga')}Descargar la app (Android · 68 MB)</a>
         <p class="ayuda" style="margin-top:8px">Es la misma app de análisis con el módulo de campo: mismo usuario, mismos informes.</p>
       </div>
       <div class="cp-card">

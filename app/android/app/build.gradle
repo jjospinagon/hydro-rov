@@ -17,8 +17,7 @@ android {
         versionCode = Integer.parseInt(System.getenv("APP_VERSION_CODE") ?: "1")
         versionName = (System.getenv("APP_VERSION_NAME") ?: "1.0.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        // tabletas y celulares Android (la tablet del robot es ARM de 64 bits)
-        ndk { abiFilters "arm64-v8a", "armeabi-v7a" }
+        ndk { abiFilters "arm64-v8a" }   // la tableta del robot y los celulares actuales son ARM de 64 bits
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61

@@ -4,7 +4,7 @@
 'use strict';
 const fs = require('fs'), path = require('path');
 const ORIGEN = path.join(__dirname, '..', '..', 'analisis'), DESTINO = path.join(__dirname, '..', 'www');
-const EXCLUIR = new Set(['servidor', path.join('demo', 'tramo-demo.mp4')]);
+const EXCLUIR = new Set(['servidor', 'app', path.join('demo', 'tramo-demo.mp4')]);
 fs.rmSync(DESTINO, { recursive: true, force: true });
 (function copiar(rel) {
   const o = path.join(ORIGEN, rel), d = path.join(DESTINO, rel);
