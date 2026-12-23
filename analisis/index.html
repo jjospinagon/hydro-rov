@@ -16,9 +16,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css?v=20261130e">
-<script src="config.js?v=20261130e"></script>
+<link rel="stylesheet" href="campo.css?v=20261222a">
+<script src="config.js?v=20261222a"></script>
 <script src="comun.js?v=20261126a" defer></script>
-<script src="app.js?v=20261130d" defer></script>
+<script src="app.js?v=20261222a" defer></script>
 <script src="exportar.js?v=20261126a" defer></script>
 <script src="cotizar.js?v=20261126a" defer></script>
 <script src="cotdoc.js?v=20261126a" defer></script>
@@ -26,6 +27,7 @@
 <script src="avisos.js?v=20261126b" defer></script>
 <script src="inicio.js?v=20261129m" defer></script>
 <script src="contab.js?v=20261130e" defer></script>
+<script src="campo.js?v=20261222a" defer></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -158,6 +160,7 @@
     <div class="tit">Inspección</div>
     <a data-v="informes"><svg class="i"><use href="#i-doc"/></svg>Informes</a>
     <a data-v="nuevo" class="solo-editor"><svg class="i"><use href="#i-mas"/></svg>Nuevo informe</a>
+    <a data-v="campo" class="solo-editor"><svg class="i"><use href="#i-video"/></svg>Inspección en campo</a>
     <div class="sep"></div>
     <div class="tit">Comercial</div>
     <a data-v="cotizaciones"><svg class="i"><use href="#i-cotiz"/></svg>Cotizaciones</a>
@@ -227,6 +230,7 @@
     <section class="vista" id="v-usuarios"></section>
     <section class="vista" id="v-auditoria"></section>
     <section class="vista" id="v-cuenta"></section>
+    <section class="vista" id="v-campo"></section>
   </main>
 </div>
 

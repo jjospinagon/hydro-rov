@@ -1,0 +1,12 @@
+{
+  "appId": "com.hydrorov.analisis",
+  "appName": "HYDRO-ROV",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#070b14",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

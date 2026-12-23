@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HYDRO-ROV</string>
+    <string name="title_activity_main">HYDRO-ROV</string>
+    <string name="package_name">com.hydrorov.analisis</string>
+    <string name="custom_url_scheme">com.hydrorov.analisis</string>
+</resources>

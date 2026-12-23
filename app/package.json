@@ -1,0 +1,17 @@
+{
+  "name": "hydro-rov-app",
+  "private": true,
+  "version": "1.0.0",
+  "description": "HYDRO-ROV Análisis como app (Android) con el módulo Inspección en campo",
+  "scripts": {
+    "web": "node scripts/copiar-web.js",
+    "sync": "node scripts/copiar-web.js && npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1"
+  }
+}

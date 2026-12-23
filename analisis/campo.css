@@ -1,0 +1,93 @@
+/* HYDRO-ROV · Análisis — módulo Inspección en campo (1.14.0) */
+.cp-estado{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+.cp-pill{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:99px;background:var(--card2);border:1px solid var(--line);font-size:12.5px;color:var(--mut);white-space:nowrap}
+.cp-pill i{width:8px;height:8px;border-radius:50%;background:var(--mut2)}
+.cp-pill.ok i{background:#3aa76d}.cp-pill.off i{background:#e0443e}.cp-pill.pend i{background:#e7b43a}
+.cp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.cp-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.cp-h{display:flex;align-items:center;gap:10px;margin-bottom:14px}.cp-h b{font-size:15px;flex:1}.cp-h>span{color:var(--mut2);font-size:12px}
+.cp-tramos{display:grid;gap:8px;max-height:320px;overflow:auto}
+.cp-tr{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:12px 14px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--tx);min-height:56px}
+.cp-tr span{font-size:12px;color:var(--mut)}.cp-tr em{font-size:11px;color:#e7b43a;font-style:normal}
+.cp-tr.on{border-color:var(--acc);box-shadow:0 0 0 3px var(--acc-t)}
+.cp-iniciar{margin:0 0 16px}.cp-iniciar .ayuda{margin:8px 0 0}
+.cp-cola{display:grid;gap:8px;max-height:460px;overflow:auto}
+.cp-it{display:flex;align-items:center;gap:12px;padding:8px;border-radius:10px;background:var(--card2)}
+.cp-mini{width:64px;height:44px;border-radius:7px;flex:none;background:#0b1320 center/cover no-repeat;display:grid;place-items:center;color:var(--mut)}
+.cp-tx{flex:1;min-width:0;display:flex;flex-direction:column}.cp-tx b{font-size:13px}.cp-tx span{font-size:12px;color:var(--mut)}
+.cp-est{font-size:11.5px;color:var(--mut);white-space:nowrap}
+.cp-it.subido .cp-est{color:#3aa76d}.cp-it.error .cp-est{color:#e7b43a}.cp-it.subiendo .cp-est{color:var(--acc)}
+.cp-card a:not(.btn){color:var(--acc)}.cp-card a.btn{text-decoration:none}
+.cp-pasos{margin:0 0 16px 18px;display:grid;gap:8px;color:var(--mut)}.cp-pasos b{color:var(--tx)}
+.cp-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}
+@media (max-width:900px){.cp-grid,.cp-form{grid-template-columns:1fr}}
+
+/* ---------- en vivo: pantalla completa; el video lo dibuja la app encima del recuadro #cp-video */
+body.cp-en-vivo{overflow:hidden}
+#cp-vivo{position:fixed;inset:0;z-index:60;background:#05090f;color:#e6eaf0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+body.cp-en-vivo #toasts{top:auto;bottom:12px;right:12px;left:auto;transform:none;max-width:300px}
+.cp-top{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid #1c2638;flex-wrap:wrap}
+.cp-top .hb{width:44px;height:44px}
+.cp-tit{flex:1;min-width:140px;display:flex;flex-direction:column;line-height:1.2}.cp-tit small{color:#8fa3b5;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cp-tit b{font-size:16px}
+#cp-vivo .cp-pill{background:#0f1a28;border-color:#1c2e40;color:#c9d4e1}
+.cp-rec{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:99px;background:#3a0e0a;color:#ffb4a8;font-size:12.5px;font-weight:600}
+.cp-rec i{width:9px;height:9px;border-radius:50%;background:#ff5a43}
+.cp-cuerpo{display:grid;grid-template-columns:minmax(0,1fr) 300px;min-height:0}
+.cp-vid-w{position:relative;min-height:0;display:flex}
+#cp-video{flex:1;background:#000;display:grid;place-items:center;min-height:180px}
+#cp-video.flash{animation:cpflash .35s}
+@keyframes cpflash{from{box-shadow:inset 0 0 0 9999px rgba(255,255,255,.6)}to{box-shadow:none}}
+.cp-vid-msg{color:#8fa3b5;font-size:13px}
+.cp-osd{display:none}
+.cp-panel{border-left:1px solid #1c2638;padding:12px;display:flex;flex-direction:column;gap:9px;overflow:auto;background:#0b1520}
+.cp-k{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.cp-k div{background:#132638;border-radius:10px;padding:8px}.cp-k small{display:block;font-size:10px;letter-spacing:.06em;color:#8fa3b5}.cp-k b{font-size:17px;font-family:var(--mono, monospace)}
+.cp-k div:first-child b{color:#5cc8e4}
+.cp-lbl{font-size:11.5px;color:#8fa3b5;margin-top:2px}
+.cp-cods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.cp-cods button{min-height:44px;border-radius:8px;border:1px solid #2a4157;background:transparent;color:#e6eaf0;font-weight:700;font-size:13px;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.1;padding:3px}
+.cp-cods button small{font-weight:400;font-size:8.5px;color:#8fa3b5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.cp-cods button.on{border-color:#36b5d6;background:#0f3445}
+.cp-grados{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px}
+.cp-grados button{height:40px;border-radius:8px;border:1px solid #2a4157;background:transparent;color:#e6eaf0;font-weight:700}
+.cp-grados button.on{background:var(--g);border-color:var(--g);color:#05090f}
+.cp-rango{display:grid;grid-template-columns:78px 1fr;align-items:center;font-size:12px;color:#c9d4e1}.cp-rango input{accent-color:#36b5d6;height:28px}
+.cp-fila{display:flex;flex-wrap:wrap;gap:6px}.cp-fila .btn{flex:1;min-width:84px;background:#132638;border-color:#2a4157;color:#e6eaf0;min-height:44px}
+.cp-fila .btn.on{border-color:#e7b43a;color:#ffd98a}
+.cp-mandos{display:flex;align-items:center;gap:18px;padding:10px 18px;border-top:1px solid #1c2638;background:#0a1622}
+.cp-joy{position:relative;width:150px;height:150px;flex:none;border-radius:50%;background:radial-gradient(circle,#18304a 0 30%,#132638 31%);border:1px solid #2a4157;touch-action:none;user-select:none}
+.cp-pomo{position:absolute;left:50%;top:50%;width:58px;height:58px;margin:-29px 0 0 -29px;border-radius:50%;background:#36b5d6;box-shadow:0 4px 14px rgba(0,0,0,.5);pointer-events:none}
+.cp-joy small{position:absolute;left:0;right:0;text-align:center;font-size:10px;color:#8fa3b5;pointer-events:none}.cp-joy .a{top:6px}.cp-joy .b{bottom:6px}
+.cp-acc{flex:1;display:flex;justify-content:center;align-items:center;gap:22px}
+.cp-b-foto,.cp-b-rec{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border-radius:50%;font-weight:700;font-size:12px}
+.cp-b-foto{width:84px;height:84px;border:3px solid #fff;background:#e8eef3;color:#0b2545}.cp-b-foto .i{width:24px;height:24px}
+.cp-b-rec{width:96px;height:96px;border:4px solid #fff;background:#132638;color:#fff}
+.cp-b-rec i{width:26px;height:26px;border-radius:50%;background:#ff5a43;transition:border-radius .15s}
+.cp-b-rec.on{background:#ff5a43}.cp-b-rec.on i{border-radius:5px;background:#fff}
+.cp-campad{display:grid;grid-template-columns:repeat(3,48px);grid-template-rows:repeat(3,48px);gap:4px;flex:none;touch-action:none}
+.cp-campad button{border-radius:10px;border:1px solid #2a4157;background:#132638;color:#e6eaf0;font-size:16px}
+.cp-campad [data-cam="arriba"]{grid-column:2;grid-row:1}.cp-campad [data-cam="izquierda"]{grid-column:1;grid-row:2}.cp-campad [data-cam="centrar"]{grid-column:2;grid-row:2}
+.cp-campad [data-cam="derecha"]{grid-column:3;grid-row:2}.cp-campad [data-cam="abajo"]{grid-column:2;grid-row:3}
+.cp-campad button:active,.cp-cods button:active{background:#0f3445}
+/* celular vertical: video arriba, panel y mandos debajo */
+@media (max-width:760px) and (orientation:portrait){
+  .cp-cuerpo{grid-template-columns:1fr;grid-template-rows:minmax(200px,38vh) minmax(0,1fr)}
+  .cp-panel{border-left:0;border-top:1px solid #1c2638}
+  .cp-mandos{gap:8px;padding:8px 10px}.cp-joy{width:116px;height:116px}.cp-pomo{width:50px;height:50px;margin:-25px 0 0 -25px}
+  .cp-acc{gap:10px}.cp-b-foto{width:62px;height:62px}.cp-b-rec{width:66px;height:66px;font-size:11px}.cp-b-rec i{width:20px;height:20px}
+  .cp-campad{grid-template-columns:repeat(3,38px);grid-template-rows:repeat(3,38px);gap:3px}
+}
+/* celular acostado (estándar EVA por altura): mandos a los lados del video */
+@media (max-height:560px) and (orientation:landscape){
+  #cp-vivo{grid-template-rows:auto minmax(0,1fr)}
+  .cp-top{padding:4px 10px}.cp-top .hb{width:40px;height:40px}
+  .cp-cuerpo{grid-template-columns:150px minmax(0,1fr) 250px;grid-row:2}
+  .cp-vid-w{grid-column:2;grid-row:1}.cp-panel{grid-column:3;grid-row:1;padding:8px;gap:6px}
+  .cp-mandos{grid-row:2;grid-column:1;position:fixed;left:env(safe-area-inset-left);top:52px;bottom:0;width:150px;flex-direction:column;justify-content:space-around;padding:6px;border-top:0;border-right:1px solid #1c2638}
+  .cp-joy{width:124px;height:124px}.cp-acc{flex:none;flex-direction:row;gap:8px}.cp-b-foto{width:62px;height:62px}.cp-b-rec{width:62px;height:62px}.cp-b-rec i{width:20px;height:20px}
+  .cp-campad{grid-template-columns:repeat(3,38px);grid-template-rows:repeat(3,38px);gap:3px}
+  .cp-cods{grid-template-columns:repeat(6,minmax(0,1fr))}.cp-cods button{min-height:38px}.cp-cods button small{display:none}
+  .cp-grados button{height:34px}
+  .cp-k b{font-size:14px;white-space:nowrap}.cp-k div{padding:6px}
+}

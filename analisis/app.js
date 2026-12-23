@@ -155,7 +155,7 @@ function guardarSes() {
   try { (S.recordar ? localStorage : sessionStorage).setItem(SKEY, v); (S.recordar ? sessionStorage : localStorage).removeItem(SKEY); } catch (e) { /* modo privado */ }
 }
 function leerSes() { try { return JSON.parse(sessionStorage.getItem(SKEY) || localStorage.getItem(SKEY) || 'null'); } catch (e) { return null; } }
-function cerrarLocal() { S.token = null; S.user = null; try { localStorage.removeItem(SKEY); sessionStorage.removeItem(SKEY); } catch (e) { /* nada */ } }
+function cerrarLocal() { S.token = null; S.user = null; try { localStorage.removeItem(SKEY); sessionStorage.removeItem(SKEY); localStorage.removeItem('hr_yo'); } catch (e) { /* nada */ } }
 
 /* ============================================================ ingreso */
 let hudTimer = null;
@@ -267,6 +267,8 @@ function entrar() {
   $('#boot').classList.add('hide'); $('#login').classList.add('hide'); $('#app').classList.remove('hide');
   document.body.classList.toggle('es-creador', esCreador()); document.body.classList.toggle('es-lector', esLector()); document.body.classList.toggle('es-conta', esConta());
   pintarUsuario();
+  // 1.14: en la app de campo (Android) se recuerda el usuario para poder abrir sin señal
+  if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform() && !S.sinRed) { try { localStorage.setItem('hr_yo', JSON.stringify(S.user)); } catch (e) { /* nada */ } }
   $('#ver').textContent = 'v' + (C.VERSION || '');
   route();
   if (HR.avisos) HR.avisos.iniciar();
@@ -325,6 +327,7 @@ async function route() {
   if (p[0] === 'cotizaciones' || p[0] === 'agenda') return ver(p[0]);
   if ((p[0] === 'usuarios' || p[0] === 'auditoria' || p[0] === 'contabilidad') && esCreador()) return ver(p[0]);
   if (p[0] === 'cuenta') return ver('cuenta');
+  if (p[0] === 'campo') return ver('campo');
   if (p[0] === 'informes') return ver('informes');
   return ver('inicio');
 }
@@ -332,7 +335,7 @@ function ver(v) {
   $$('#side a[data-v]').forEach((a) => a.classList.toggle('on', a.dataset.v === v || (v === 'editor' && a.dataset.v === 'informes') || (v === 'cotizacion' && a.dataset.v === 'cotizaciones')));
   $$('.vista').forEach((s) => s.classList.toggle('on', s.id === 'v-' + v));
   document.body.dataset.vista = v;   // el botón «Mapa de trabajos» de la barra superior se oculta solo en el propio mapa
-  const t = { inicio: 'Mapa de trabajos', informes: 'Informes de inspección', usuarios: 'Usuarios', auditoria: 'Registro de actividad', cuenta: 'Mi cuenta', cotizaciones: 'Cotizaciones', cotizacion: 'Cotización', agenda: 'Agenda de visitas y trabajos', contabilidad: 'Contabilidad' }[v];
+  const t = { inicio: 'Mapa de trabajos', informes: 'Informes de inspección', usuarios: 'Usuarios', auditoria: 'Registro de actividad', cuenta: 'Mi cuenta', cotizaciones: 'Cotizaciones', cotizacion: 'Cotización', agenda: 'Agenda de visitas y trabajos', contabilidad: 'Contabilidad', campo: 'Inspección en campo' }[v];
   if (t) $('#ctx-t').textContent = t;
   window.scrollTo(0, 0);
   if (v === 'informes') cargarLista();
@@ -343,6 +346,7 @@ function ver(v) {
   if (v === 'cotizaciones' && M.listaCot) M.listaCot();
   if (v === 'agenda' && M.agenda) M.agenda();
   if (v === 'contabilidad' && M.contab) M.contab();
+  if (v === 'campo' && M.campo) M.campo();
   if (v === 'inicio' && M.inicio) M.inicio();
 }
 
@@ -1935,7 +1939,14 @@ function verCuenta() {
     try {
       const r = await api('yo');
       if (r.ok) { S.user = r.usuario; if (r.usuario.debeCambiar) mostrarCambio(); else entrar(); return; }
-    } catch (e) { if (S.user) return; }
+    } catch (e) {
+      if (S.user) return;
+      /* 1.14: sin señal en campo, la app (Android) abre con el último usuario y va directo a Inspección en campo */
+      let yo = null; try { yo = JSON.parse(localStorage.getItem('hr_yo') || 'null'); } catch (e2) { /* nada */ }
+      if (S.token && yo && window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) {
+        S.user = yo; S.sinRed = true; location.hash = 'campo'; entrar(); HR.toast('Sin señal: trabaja con lo guardado en el equipo.', '', 6000); return;
+      }
+    }
     cerrarLocal();
   }
   mostrarLogin();

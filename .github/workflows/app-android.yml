@@ -1,0 +1,48 @@
+# HYDRO-ROV · compila la app Android (programa de análisis + módulo Inspección en campo) y la publica para descargar.
+# Se ejecuta a mano (Actions → App Android → Run workflow). Necesita los secretos de la clave de firma:
+#   ANDROID_KEYSTORE_B64 (archivo .jks en base64) y ANDROID_KEYSTORE_PASSWORD.
+# Sin ellos no publica nada: una app firmada con otra clave no se puede instalar encima de la que ya está.
+name: App Android
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versión (ej. 1.0.1)'
+        required: true
+permissions:
+  contents: write
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    env:
+      KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar la clave de firma
+        run: |
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then echo "::error::Faltan los secretos de la clave de firma (ver app/LEEME.md)"; exit 1; fi
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/hydrorov.jks"
+      - uses: actions/setup-node@v4
+        with: { node-version: '24' }
+      - uses: actions/setup-java@v4
+        with: { distribution: 'temurin', java-version: '21' }
+      - uses: android-actions/setup-android@v3
+      - name: Copiar el programa y compilar
+        working-directory: app
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/hydrorov.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: hydrorov
+          APP_VERSION_NAME: ${{ inputs.version }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          npm ci
+          npm run sync
+          cd android && ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/HYDRO-ROV.apk"
+      - name: Publicar la versión
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release create "app-v${{ inputs.version }}" "$RUNNER_TEMP/HYDRO-ROV.apk" --target "$GITHUB_SHA" \
+            --title "App HYDRO-ROV ${{ inputs.version }} (Android)" --notes "Programa de análisis con el módulo Inspección en campo." --latest
